@@ -197,6 +197,8 @@ func cleanHost(h string) (string, bool) {
 func challenge(w http.ResponseWriter) {
 	// .NET only sends its login after it has seen this header.
 	w.Header().Set("Proxy-Authenticate", `Basic realm="tim"`)
+	// Not every Go version hangs up by itself after refusing a CONNECT.
+	w.Header().Set("Connection", "close")
 	http.Error(w, "TIM: login required", http.StatusProxyAuthRequired)
 }
 
