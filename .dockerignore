@@ -1,0 +1,12 @@
+.git
+.env
+*.md
+docs
+scripts
+test
+**/node_modules
+web/dist
+data
+state
+prowlarr
+/tim

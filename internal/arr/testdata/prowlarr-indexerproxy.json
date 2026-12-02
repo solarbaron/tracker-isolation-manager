@@ -1,0 +1,74 @@
+[
+  {
+    "onHealthIssue": false,
+    "supportsOnHealthIssue": false,
+    "includeHealthWarnings": false,
+    "name": "TIM alpha",
+    "fields": [
+      {
+        "name": "host",
+        "value": "tim",
+        "privacy": "normal"
+      },
+      {
+        "name": "port",
+        "value": 8422,
+        "privacy": "normal"
+      },
+      {
+        "name": "username",
+        "value": "alpha",
+        "privacy": "userName"
+      },
+      {
+        "name": "password",
+        "value": "********",
+        "privacy": "password"
+      }
+    ],
+    "implementationName": "Http",
+    "implementation": "Http",
+    "configContract": "HttpSettings",
+    "infoLink": "https://wiki.servarr.com/prowlarr/supported#http",
+    "tags": [
+      1
+    ],
+    "id": 1
+  },
+  {
+    "onHealthIssue": false,
+    "supportsOnHealthIssue": false,
+    "includeHealthWarnings": false,
+    "name": "TIM beta",
+    "fields": [
+      {
+        "name": "host",
+        "value": "tim",
+        "privacy": "normal"
+      },
+      {
+        "name": "port",
+        "value": 8422,
+        "privacy": "normal"
+      },
+      {
+        "name": "username",
+        "value": "beta",
+        "privacy": "userName"
+      },
+      {
+        "name": "password",
+        "value": "********",
+        "privacy": "password"
+      }
+    ],
+    "implementationName": "Http",
+    "implementation": "Http",
+    "configContract": "HttpSettings",
+    "infoLink": "https://wiki.servarr.com/prowlarr/supported#http",
+    "tags": [
+      2
+    ],
+    "id": 2
+  }
+]

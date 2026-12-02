@@ -1,0 +1,184 @@
+[
+  {
+    "enable": true,
+    "protocol": "TorrentDownloadProtocol",
+    "priority": 1,
+    "removeCompletedDownloads": true,
+    "removeFailedDownloads": true,
+    "name": "TIM alpha",
+    "fields": [
+      {
+        "name": "host",
+        "value": "tim",
+        "privacy": "normal"
+      },
+      {
+        "name": "port",
+        "value": 8421,
+        "privacy": "normal"
+      },
+      {
+        "name": "useSsl",
+        "value": false,
+        "privacy": "normal"
+      },
+      {
+        "name": "urlBase",
+        "value": "/alpha",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiKey",
+        "value": null,
+        "privacy": "apiKey"
+      },
+      {
+        "name": "username",
+        "value": "alpha",
+        "privacy": "userName"
+      },
+      {
+        "name": "password",
+        "value": "********",
+        "privacy": "password"
+      },
+      {
+        "name": "musicCategory",
+        "value": "music",
+        "privacy": "normal"
+      },
+      {
+        "name": "musicImportedCategory",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "recentMusicPriority",
+        "value": 0,
+        "privacy": "normal"
+      },
+      {
+        "name": "olderMusicPriority",
+        "value": 0,
+        "privacy": "normal"
+      },
+      {
+        "name": "initialState",
+        "value": 0,
+        "privacy": "normal"
+      },
+      {
+        "name": "sequentialOrder",
+        "value": false,
+        "privacy": "normal"
+      },
+      {
+        "name": "firstAndLast",
+        "value": false,
+        "privacy": "normal"
+      },
+      {
+        "name": "contentLayout",
+        "value": 0,
+        "privacy": "normal"
+      }
+    ],
+    "implementationName": "qBittorrent",
+    "implementation": "QBittorrent",
+    "configContract": "QBittorrentSettings",
+    "infoLink": "https://wiki.servarr.com/lidarr/supported#qbittorrent",
+    "tags": [],
+    "id": 3
+  },
+  {
+    "enable": true,
+    "protocol": "TorrentDownloadProtocol",
+    "priority": 1,
+    "removeCompletedDownloads": true,
+    "removeFailedDownloads": true,
+    "name": "TIM beta",
+    "fields": [
+      {
+        "name": "host",
+        "value": "tim",
+        "privacy": "normal"
+      },
+      {
+        "name": "port",
+        "value": 8421,
+        "privacy": "normal"
+      },
+      {
+        "name": "useSsl",
+        "value": false,
+        "privacy": "normal"
+      },
+      {
+        "name": "urlBase",
+        "value": "/beta",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiKey",
+        "value": null,
+        "privacy": "apiKey"
+      },
+      {
+        "name": "username",
+        "value": "beta",
+        "privacy": "userName"
+      },
+      {
+        "name": "password",
+        "value": "********",
+        "privacy": "password"
+      },
+      {
+        "name": "musicCategory",
+        "value": "music",
+        "privacy": "normal"
+      },
+      {
+        "name": "musicImportedCategory",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "recentMusicPriority",
+        "value": 0,
+        "privacy": "normal"
+      },
+      {
+        "name": "olderMusicPriority",
+        "value": 0,
+        "privacy": "normal"
+      },
+      {
+        "name": "initialState",
+        "value": 0,
+        "privacy": "normal"
+      },
+      {
+        "name": "sequentialOrder",
+        "value": false,
+        "privacy": "normal"
+      },
+      {
+        "name": "firstAndLast",
+        "value": false,
+        "privacy": "normal"
+      },
+      {
+        "name": "contentLayout",
+        "value": 0,
+        "privacy": "normal"
+      }
+    ],
+    "implementationName": "qBittorrent",
+    "implementation": "QBittorrent",
+    "configContract": "QBittorrentSettings",
+    "infoLink": "https://wiki.servarr.com/lidarr/supported#qbittorrent",
+    "tags": [],
+    "id": 4
+  }
+]

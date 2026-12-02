@@ -1,0 +1,92 @@
+[
+  {
+    "enable": false,
+    "protocol": "torrent",
+    "priority": 1,
+    "removeCompletedDownloads": true,
+    "removeFailedDownloads": true,
+    "name": "",
+    "fields": [
+      {
+        "name": "host",
+        "value": "localhost",
+        "privacy": "normal"
+      },
+      {
+        "name": "port",
+        "value": 8080,
+        "privacy": "normal"
+      },
+      {
+        "name": "useSsl",
+        "value": false,
+        "privacy": "normal"
+      },
+      {
+        "name": "urlBase",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "apiKey",
+        "value": null,
+        "privacy": "apiKey"
+      },
+      {
+        "name": "username",
+        "value": null,
+        "privacy": "userName"
+      },
+      {
+        "name": "password",
+        "value": null,
+        "privacy": "password"
+      },
+      {
+        "name": "tvCategory",
+        "value": "tv-sonarr",
+        "privacy": "normal"
+      },
+      {
+        "name": "tvImportedCategory",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "recentTvPriority",
+        "value": 0,
+        "privacy": "normal"
+      },
+      {
+        "name": "olderTvPriority",
+        "value": 0,
+        "privacy": "normal"
+      },
+      {
+        "name": "initialState",
+        "value": 0,
+        "privacy": "normal"
+      },
+      {
+        "name": "sequentialOrder",
+        "value": false,
+        "privacy": "normal"
+      },
+      {
+        "name": "firstAndLast",
+        "value": false,
+        "privacy": "normal"
+      },
+      {
+        "name": "contentLayout",
+        "value": 0,
+        "privacy": "normal"
+      }
+    ],
+    "implementationName": "qBittorrent",
+    "implementation": "QBittorrent",
+    "configContract": "QBittorrentSettings",
+    "infoLink": "https://wiki.servarr.com/sonarr/supported#qbittorrent",
+    "tags": []
+  }
+]

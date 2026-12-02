@@ -1,0 +1,35 @@
+[
+  {
+    "onHealthIssue": false,
+    "supportsOnHealthIssue": false,
+    "includeHealthWarnings": false,
+    "name": "",
+    "fields": [
+      {
+        "name": "host",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "port",
+        "value": 0,
+        "privacy": "normal"
+      },
+      {
+        "name": "username",
+        "value": "",
+        "privacy": "userName"
+      },
+      {
+        "name": "password",
+        "value": "",
+        "privacy": "password"
+      }
+    ],
+    "implementationName": "Http",
+    "implementation": "Http",
+    "configContract": "HttpSettings",
+    "infoLink": "https://wiki.servarr.com/prowlarr/supported#http",
+    "tags": []
+  }
+]

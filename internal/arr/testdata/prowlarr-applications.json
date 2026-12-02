@@ -1,0 +1,186 @@
+[
+  {
+    "syncLevel": "fullSync",
+    "enable": true,
+    "name": "Lidarr",
+    "fields": [
+      {
+        "name": "prowlarrUrl",
+        "value": "http://prowlarr:9696",
+        "privacy": "normal"
+      },
+      {
+        "name": "baseUrl",
+        "value": "http://lidarr:8686",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiKey",
+        "value": "********",
+        "privacy": "apiKey"
+      },
+      {
+        "name": "authUsername",
+        "value": null,
+        "privacy": "userName"
+      },
+      {
+        "name": "authPassword",
+        "value": null,
+        "privacy": "password"
+      },
+      {
+        "name": "syncCategories",
+        "value": [
+          3000,
+          3010,
+          3030,
+          3040,
+          3050,
+          3060
+        ],
+        "privacy": "normal"
+      },
+      {
+        "name": "syncRejectBlocklistedTorrentHashesWhileGrabbing",
+        "value": false,
+        "privacy": "normal"
+      }
+    ],
+    "implementationName": "Lidarr",
+    "implementation": "Lidarr",
+    "configContract": "LidarrSettings",
+    "infoLink": "https://wiki.servarr.com/prowlarr/supported#lidarr",
+    "tags": [],
+    "id": 3
+  },
+  {
+    "syncLevel": "fullSync",
+    "enable": true,
+    "name": "Radarr",
+    "fields": [
+      {
+        "name": "prowlarrUrl",
+        "value": "http://prowlarr:9696",
+        "privacy": "normal"
+      },
+      {
+        "name": "baseUrl",
+        "value": "http://radarr:7878",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiKey",
+        "value": "********",
+        "privacy": "apiKey"
+      },
+      {
+        "name": "authUsername",
+        "value": null,
+        "privacy": "userName"
+      },
+      {
+        "name": "authPassword",
+        "value": null,
+        "privacy": "password"
+      },
+      {
+        "name": "syncCategories",
+        "value": [
+          2000,
+          2010,
+          2020,
+          2030,
+          2040,
+          2045,
+          2050,
+          2060,
+          2070,
+          2080,
+          2090
+        ],
+        "privacy": "normal"
+      },
+      {
+        "name": "syncRejectBlocklistedTorrentHashesWhileGrabbing",
+        "value": false,
+        "privacy": "normal"
+      }
+    ],
+    "implementationName": "Radarr",
+    "implementation": "Radarr",
+    "configContract": "RadarrSettings",
+    "infoLink": "https://wiki.servarr.com/prowlarr/supported#radarr",
+    "tags": [],
+    "id": 2
+  },
+  {
+    "syncLevel": "fullSync",
+    "enable": true,
+    "name": "Sonarr",
+    "fields": [
+      {
+        "name": "prowlarrUrl",
+        "value": "http://prowlarr:9696",
+        "privacy": "normal"
+      },
+      {
+        "name": "baseUrl",
+        "value": "http://sonarr:8989",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiKey",
+        "value": "********",
+        "privacy": "apiKey"
+      },
+      {
+        "name": "authUsername",
+        "value": null,
+        "privacy": "userName"
+      },
+      {
+        "name": "authPassword",
+        "value": null,
+        "privacy": "password"
+      },
+      {
+        "name": "syncCategories",
+        "value": [
+          5000,
+          5010,
+          5020,
+          5030,
+          5040,
+          5045,
+          5050,
+          5090
+        ],
+        "privacy": "normal"
+      },
+      {
+        "name": "animeSyncCategories",
+        "value": [
+          5070
+        ],
+        "privacy": "normal"
+      },
+      {
+        "name": "syncAnimeStandardFormatSearch",
+        "value": true,
+        "privacy": "normal"
+      },
+      {
+        "name": "syncRejectBlocklistedTorrentHashesWhileGrabbing",
+        "value": false,
+        "privacy": "normal"
+      }
+    ],
+    "implementationName": "Sonarr",
+    "implementation": "Sonarr",
+    "configContract": "SonarrSettings",
+    "infoLink": "https://wiki.servarr.com/prowlarr/supported#sonarr",
+    "tags": [],
+    "id": 1
+  }
+]

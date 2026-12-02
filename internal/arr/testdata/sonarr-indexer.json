@@ -1,0 +1,188 @@
+[
+  {
+    "enableRss": true,
+    "enableAutomaticSearch": true,
+    "enableInteractiveSearch": true,
+    "supportsRss": true,
+    "supportsSearch": true,
+    "protocol": "torrent",
+    "priority": 20,
+    "seasonSearchMaximumSingleEpisodeAge": 0,
+    "downloadClientId": 3,
+    "name": "Trk A2 (Prowlarr)",
+    "fields": [
+      {
+        "name": "baseUrl",
+        "value": "http://prowlarr:9696/1/",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiPath",
+        "value": "/api",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiKey",
+        "value": "********",
+        "privacy": "apiKey"
+      },
+      {
+        "name": "categories",
+        "value": [
+          5000,
+          5040
+        ],
+        "privacy": "normal"
+      },
+      {
+        "name": "animeCategories",
+        "value": [],
+        "privacy": "normal"
+      },
+      {
+        "name": "animeStandardFormatSearch",
+        "value": true,
+        "privacy": "normal"
+      },
+      {
+        "name": "additionalParameters",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "multiLanguages",
+        "value": [],
+        "privacy": "normal"
+      },
+      {
+        "name": "failDownloads",
+        "value": [],
+        "privacy": "normal"
+      },
+      {
+        "name": "minimumSeeders",
+        "value": 1,
+        "privacy": "normal"
+      },
+      {
+        "name": "seedCriteria.seedRatio",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "seedCriteria.seedTime",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "seedCriteria.seasonPackSeedTime",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "rejectBlocklistedTorrentHashesWhileGrabbing",
+        "value": false,
+        "privacy": "normal"
+      }
+    ],
+    "implementationName": "Torznab",
+    "implementation": "Torznab",
+    "configContract": "TorznabSettings",
+    "infoLink": "https://wiki.servarr.com/sonarr/supported#torznab",
+    "tags": [],
+    "id": 1
+  },
+  {
+    "enableRss": true,
+    "enableAutomaticSearch": true,
+    "enableInteractiveSearch": true,
+    "supportsRss": true,
+    "supportsSearch": true,
+    "protocol": "torrent",
+    "priority": 25,
+    "seasonSearchMaximumSingleEpisodeAge": 0,
+    "downloadClientId": 4,
+    "name": "Trk B (Prowlarr)",
+    "fields": [
+      {
+        "name": "baseUrl",
+        "value": "http://prowlarr:9696/2/",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiPath",
+        "value": "/api",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiKey",
+        "value": "********",
+        "privacy": "apiKey"
+      },
+      {
+        "name": "categories",
+        "value": [
+          5000,
+          5040
+        ],
+        "privacy": "normal"
+      },
+      {
+        "name": "animeCategories",
+        "value": [],
+        "privacy": "normal"
+      },
+      {
+        "name": "animeStandardFormatSearch",
+        "value": true,
+        "privacy": "normal"
+      },
+      {
+        "name": "additionalParameters",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "multiLanguages",
+        "value": [],
+        "privacy": "normal"
+      },
+      {
+        "name": "failDownloads",
+        "value": [],
+        "privacy": "normal"
+      },
+      {
+        "name": "minimumSeeders",
+        "value": 1,
+        "privacy": "normal"
+      },
+      {
+        "name": "seedCriteria.seedRatio",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "seedCriteria.seedTime",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "seedCriteria.seasonPackSeedTime",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "rejectBlocklistedTorrentHashesWhileGrabbing",
+        "value": false,
+        "privacy": "normal"
+      }
+    ],
+    "implementationName": "Torznab",
+    "implementation": "Torznab",
+    "configContract": "TorznabSettings",
+    "infoLink": "https://wiki.servarr.com/sonarr/supported#torznab",
+    "tags": [],
+    "id": 3
+  }
+]

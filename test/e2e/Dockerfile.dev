@@ -1,0 +1,4 @@
+FROM alpine:3
+RUN apk add --no-cache ca-certificates tzdata
+COPY tim /usr/local/bin/tim
+ENTRYPOINT ["/usr/local/bin/tim"]

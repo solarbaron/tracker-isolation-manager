@@ -1,0 +1,260 @@
+[
+  {
+    "enableRss": true,
+    "enableAutomaticSearch": true,
+    "enableInteractiveSearch": true,
+    "supportsRss": true,
+    "supportsSearch": true,
+    "protocol": "torrent",
+    "priority": 25,
+    "downloadClientId": 0,
+    "name": "C4825 (Prowlarr)",
+    "fields": [
+      {
+        "name": "baseUrl",
+        "value": "http://prowlarr:9696/17/",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiPath",
+        "value": "/api",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiKey",
+        "value": "********",
+        "privacy": "apiKey"
+      },
+      {
+        "name": "categories",
+        "value": [
+          2000
+        ],
+        "privacy": "normal"
+      },
+      {
+        "name": "additionalParameters",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "multiLanguages",
+        "value": [],
+        "privacy": "normal"
+      },
+      {
+        "name": "failDownloads",
+        "value": [],
+        "privacy": "normal"
+      },
+      {
+        "name": "removeYear",
+        "value": false,
+        "privacy": "normal"
+      },
+      {
+        "name": "minimumSeeders",
+        "value": 1,
+        "privacy": "normal"
+      },
+      {
+        "name": "seedCriteria.seedRatio",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "seedCriteria.seedTime",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "rejectBlocklistedTorrentHashesWhileGrabbing",
+        "value": false,
+        "privacy": "normal"
+      },
+      {
+        "name": "requiredFlags",
+        "value": [],
+        "privacy": "normal"
+      }
+    ],
+    "implementationName": "Torznab",
+    "implementation": "Torznab",
+    "configContract": "TorznabSettings",
+    "infoLink": "https://wiki.servarr.com/radarr/supported#torznab",
+    "tags": [],
+    "id": 3
+  },
+  {
+    "enableRss": true,
+    "enableAutomaticSearch": true,
+    "enableInteractiveSearch": true,
+    "supportsRss": true,
+    "supportsSearch": true,
+    "protocol": "torrent",
+    "priority": 20,
+    "downloadClientId": 3,
+    "name": "Trk A2 (Prowlarr)",
+    "fields": [
+      {
+        "name": "baseUrl",
+        "value": "http://prowlarr:9696/1/",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiPath",
+        "value": "/api",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiKey",
+        "value": "********",
+        "privacy": "apiKey"
+      },
+      {
+        "name": "categories",
+        "value": [
+          2000
+        ],
+        "privacy": "normal"
+      },
+      {
+        "name": "additionalParameters",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "multiLanguages",
+        "value": [],
+        "privacy": "normal"
+      },
+      {
+        "name": "failDownloads",
+        "value": [],
+        "privacy": "normal"
+      },
+      {
+        "name": "removeYear",
+        "value": false,
+        "privacy": "normal"
+      },
+      {
+        "name": "minimumSeeders",
+        "value": 1,
+        "privacy": "normal"
+      },
+      {
+        "name": "seedCriteria.seedRatio",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "seedCriteria.seedTime",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "rejectBlocklistedTorrentHashesWhileGrabbing",
+        "value": false,
+        "privacy": "normal"
+      },
+      {
+        "name": "requiredFlags",
+        "value": [],
+        "privacy": "normal"
+      }
+    ],
+    "implementationName": "Torznab",
+    "implementation": "Torznab",
+    "configContract": "TorznabSettings",
+    "infoLink": "https://wiki.servarr.com/radarr/supported#torznab",
+    "tags": [],
+    "id": 1
+  },
+  {
+    "enableRss": true,
+    "enableAutomaticSearch": true,
+    "enableInteractiveSearch": true,
+    "supportsRss": true,
+    "supportsSearch": true,
+    "protocol": "torrent",
+    "priority": 25,
+    "downloadClientId": 4,
+    "name": "Trk B (Prowlarr)",
+    "fields": [
+      {
+        "name": "baseUrl",
+        "value": "http://prowlarr:9696/2/",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiPath",
+        "value": "/api",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiKey",
+        "value": "********",
+        "privacy": "apiKey"
+      },
+      {
+        "name": "categories",
+        "value": [
+          2000
+        ],
+        "privacy": "normal"
+      },
+      {
+        "name": "additionalParameters",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "multiLanguages",
+        "value": [],
+        "privacy": "normal"
+      },
+      {
+        "name": "failDownloads",
+        "value": [],
+        "privacy": "normal"
+      },
+      {
+        "name": "removeYear",
+        "value": false,
+        "privacy": "normal"
+      },
+      {
+        "name": "minimumSeeders",
+        "value": 1,
+        "privacy": "normal"
+      },
+      {
+        "name": "seedCriteria.seedRatio",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "seedCriteria.seedTime",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "rejectBlocklistedTorrentHashesWhileGrabbing",
+        "value": false,
+        "privacy": "normal"
+      },
+      {
+        "name": "requiredFlags",
+        "value": [],
+        "privacy": "normal"
+      }
+    ],
+    "implementationName": "Torznab",
+    "implementation": "Torznab",
+    "configContract": "TorznabSettings",
+    "infoLink": "https://wiki.servarr.com/radarr/supported#torznab",
+    "tags": [],
+    "id": 2
+  }
+]

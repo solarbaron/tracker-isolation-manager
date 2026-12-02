@@ -1,0 +1,208 @@
+[
+  {
+    "indexerUrls": [
+      "https://trka.test"
+    ],
+    "legacyUrls": [],
+    "definitionName": "Torznab",
+    "language": "en-US",
+    "encoding": "Unicode (UTF-8)",
+    "enable": true,
+    "redirect": false,
+    "supportsRss": true,
+    "supportsSearch": true,
+    "supportsRedirect": true,
+    "supportsPagination": true,
+    "appProfileId": 1,
+    "protocol": "torrent",
+    "privacy": "private",
+    "priority": 20,
+    "downloadClientId": 0,
+    "added": "2026-12-02T20:25:19Z",
+    "sortName": "trk a2",
+    "name": "Trk A2",
+    "fields": [
+      {
+        "name": "baseUrl",
+        "value": "https://trka.test",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiPath",
+        "value": "/api",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiKey",
+        "value": "********",
+        "privacy": "apiKey"
+      },
+      {
+        "name": "torrentBaseSettings.appMinimumSeeders",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "torrentBaseSettings.seedRatio",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "torrentBaseSettings.seedTime",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "torrentBaseSettings.packSeedTime",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "torrentBaseSettings.preferMagnetUrl",
+        "value": false,
+        "privacy": "normal"
+      },
+      {
+        "name": "additionalParameters",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "vipExpiration",
+        "value": "",
+        "privacy": "normal"
+      },
+      {
+        "name": "baseSettings.queryLimit",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "baseSettings.grabLimit",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "baseSettings.limitsUnit",
+        "value": 0,
+        "privacy": "normal"
+      },
+      {
+        "name": "baseSettings.queryTimeout",
+        "value": null,
+        "privacy": "normal"
+      }
+    ],
+    "implementationName": "Torznab",
+    "implementation": "Torznab",
+    "configContract": "TorznabSettings",
+    "infoLink": "https://wiki.servarr.com/prowlarr/supported-indexers#torznab",
+    "tags": [
+      1
+    ],
+    "id": 1
+  },
+  {
+    "indexerUrls": [
+      "https://trkb.test"
+    ],
+    "legacyUrls": [],
+    "definitionName": "Torznab",
+    "language": "en-US",
+    "encoding": "Unicode (UTF-8)",
+    "enable": true,
+    "redirect": false,
+    "supportsRss": true,
+    "supportsSearch": true,
+    "supportsRedirect": true,
+    "supportsPagination": true,
+    "appProfileId": 1,
+    "protocol": "torrent",
+    "privacy": "private",
+    "priority": 25,
+    "downloadClientId": 0,
+    "added": "2026-12-02T20:25:20Z",
+    "sortName": "trk b",
+    "name": "Trk B",
+    "fields": [
+      {
+        "name": "baseUrl",
+        "value": "https://trkb.test",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiPath",
+        "value": "/api",
+        "privacy": "normal"
+      },
+      {
+        "name": "apiKey",
+        "value": "********",
+        "privacy": "apiKey"
+      },
+      {
+        "name": "torrentBaseSettings.appMinimumSeeders",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "torrentBaseSettings.seedRatio",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "torrentBaseSettings.seedTime",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "torrentBaseSettings.packSeedTime",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "torrentBaseSettings.preferMagnetUrl",
+        "value": false,
+        "privacy": "normal"
+      },
+      {
+        "name": "additionalParameters",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "vipExpiration",
+        "value": "",
+        "privacy": "normal"
+      },
+      {
+        "name": "baseSettings.queryLimit",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "baseSettings.grabLimit",
+        "value": null,
+        "privacy": "normal"
+      },
+      {
+        "name": "baseSettings.limitsUnit",
+        "value": 0,
+        "privacy": "normal"
+      },
+      {
+        "name": "baseSettings.queryTimeout",
+        "value": null,
+        "privacy": "normal"
+      }
+    ],
+    "implementationName": "Torznab",
+    "implementation": "Torznab",
+    "configContract": "TorznabSettings",
+    "infoLink": "https://wiki.servarr.com/prowlarr/supported-indexers#torznab",
+    "tags": [
+      2
+    ],
+    "id": 2
+  }
+]

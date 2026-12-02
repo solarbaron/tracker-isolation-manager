@@ -1,0 +1,181 @@
+# Settings live in .env (copy .env.example). How to install: docs/INSTALL.md
+name: tim
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+x-tim: &tim
+  # Must be a fixed version: the helper starts silos with exactly this image.
+  image: ${TIM_IMAGE:?copy .env.example to .env first}
+  # To build it yourself, remove the # below and follow "Build it yourself" in
+  # docs/INSTALL.md.
+  # build: .
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: *logging
+
+services:
+  # The only part that may use Docker. It has no network at all: it talks over
+  # two sockets, and its socket is open only to the controller's user.
+  helper:
+    <<: *tim
+    container_name: tim-helper
+    command: helper
+    user: "0:0"
+    network_mode: none
+    # Needed to give silo folders to the silo's user. Nothing else.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    mem_limit: 512m
+    pids_limit: 200
+    environment:
+      TIM_HELPER_SOCK: /run/tim/helper.sock
+      TIM_STATE: ${TIM_HOME:?}/state
+      TIM_STORAGE: "tank=${TIM_TANK:?},music=${TIM_MUSIC:?}"
+      TIM_CONTROLLER: tim-controller
+      TIM_CORE_NET: ${TIM_CORE_NET:-tim-core}
+      TIM_IMAGE: ${TIM_IMAGE}
+      TIM_UID: ${TIM_UID:-911}
+      TIM_GID: ${TIM_GID:-911}
+      # The one silo that may use your home address for its website. Empty = none.
+      TIM_HOME_SILO: ${TIM_HOME_SILO:-}
+      TZ: ${TZ:-Etc/UTC}
+      # Leave these empty to use the versions the helper was tested with.
+      TIM_IMAGE_GLUETUN: ${TIM_IMAGE_GLUETUN:-}
+      TIM_IMAGE_QBIT: ${TIM_IMAGE_QBIT:-}
+      TIM_IMAGE_BROWSER: ${TIM_IMAGE_BROWSER:-}
+      TIM_IMAGE_CROSSSEED: ${TIM_IMAGE_CROSSSEED:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - run:/run/tim
+      # Same path inside and outside: the helper hands these paths to Docker.
+      # Only one storage place? Remove the music block here and in TIM_STORAGE.
+      - type: bind
+        source: ${TIM_HOME}/state
+        target: ${TIM_HOME}/state
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${TIM_TANK}
+        target: ${TIM_TANK}
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${TIM_MUSIC}
+        target: ${TIM_MUSIC}
+        bind: { create_host_path: false }
+    healthcheck:
+      test: ["CMD", "test", "-S", "/run/tim/helper.sock"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  controller:
+    <<: *tim
+    container_name: tim-controller # the helper looks for this exact name
+    command: serve
+    user: "${TIM_UID:-911}:${TIM_GID:-911}"
+    depends_on:
+      helper: { condition: service_healthy }
+    mem_limit: 1g
+    pids_limit: 400
+    stop_grace_period: 2m # it stops all torrents first
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    environment:
+      TIM_DATA: /data
+      TIM_HELPER_SOCK: /run/tim/helper.sock
+      TIM_LISTEN: ":8420"
+      # Each port listens on one network only, found through these names.
+      TIM_LISTEN_ALIAS: tim-page
+      TIM_CORE_ALIAS: tim
+      TIM_HOME_IP: ${TIM_HOME_IP:-}
+      TIM_ALLOWED_HOSTS: ${TIM_ALLOWED_HOSTS:-}
+      TIM_TRUSTED_PROXY: ${TIM_TRUSTED_PROXY:-}
+      TIM_SECURE_COOKIE: ${TIM_SECURE_COOKIE:-}
+      TZ: ${TZ:-Etc/UTC}
+    volumes:
+      - run:/run/tim:ro
+      - type: bind
+        source: ${TIM_HOME}/data
+        target: /data
+        bind: { create_host_path: false }
+    networks:
+      tim-core:
+        aliases: [tim, tim-controller]
+      web:
+        aliases: [tim-page] # only on this network, so 8420 stays off the others
+    ports:
+      - "${TIM_BIND:-127.0.0.1}:${TIM_PORT:-8420}:8420"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "4", "http://127.0.0.1:8420/api/session"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+
+  # Finds releases on your trackers. Only on tim-core, which has no internet:
+  # it can leave only through a silo's proxy (the controller, port 8422).
+  prowlarr:
+    image: ${PROWLARR_IMAGE:-lscr.io/linuxserver/prowlarr:3.1.0.5799-ls170}
+    container_name: tim-prowlarr
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, DAC_OVERRIDE, FOWNER, KILL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    mem_limit: 1g
+    pids_limit: 400
+    environment:
+      PUID: ${TIM_UID:-911}
+      PGID: ${TIM_GID:-911}
+      UMASK: "022"
+      TZ: ${TZ:-Etc/UTC}
+    volumes:
+      - type: bind
+        source: ${TIM_HOME}/prowlarr
+        target: /config
+        bind: { create_host_path: false }
+    networks:
+      tim-core:
+        aliases: [prowlarr]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9696/ping"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  # Lets you open Prowlarr's page. It only passes your clicks in: nothing can
+  # leave through it.
+  prowlarr-page:
+    image: ${SOCAT_IMAGE:-alpine/socat:1.8.1.3}
+    container_name: tim-prowlarr-page
+    restart: unless-stopped
+    command: ["TCP-LISTEN:9696,fork,reuseaddr", "TCP:prowlarr:9696"]
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    mem_limit: 64m
+    pids_limit: 200
+    networks: [tim-core, web]
+    ports:
+      - "${TIM_BIND:-127.0.0.1}:${TIM_PROWLARR_PORT:-9697}:9696"
+
+networks:
+  # No internet. Sonarr, Radarr and Lidarr join this as a second network.
+  tim-core:
+    name: ${TIM_CORE_NET:-tim-core}
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      # No address of this computer on it either, so nothing there can be reached.
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  web:
+    name: ${TIM_WEB_NET:-tim-web}
+    enable_ipv6: false
+
+volumes:
+  run:

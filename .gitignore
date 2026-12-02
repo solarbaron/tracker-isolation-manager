@@ -1,0 +1,26 @@
+# Private notes: never published.
+/PLAN.md
+/docs/REVIEW.md
+/docs/private/
+
+# Settings, keys and saved state. Some of these hold passkeys.
+.env
+.env.*
+!.env.example
+/data/
+/state/
+/prowlarr/
+*.key
+*.db
+*.db-wal
+*.db-shm
+BT_backup/
+*.fastresume
+
+# Things that are built.
+/tim
+/web/node_modules/
+/web/dist/
+!/web/dist-placeholder/
+__pycache__/
+*.pyc
