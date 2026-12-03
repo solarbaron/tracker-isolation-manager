@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { api, message, toInput } from '../lib/api';
+  import { api, message } from '../lib/api';
   import { buildVpn, readVpn, vpnProblems } from '../lib/vpn';
   import { domainOverlap } from '../lib/format';
   import { go } from '../lib/router.svelte';
@@ -13,6 +13,7 @@
   import Domains from '../ui/Domains.svelte';
   import Notice from '../ui/Notice.svelte';
   import Text from '../ui/Text.svelte';
+  import SpeedCard from './SpeedCard.svelte';
 
   let { e }: { e: Entry } = $props();
 
@@ -70,7 +71,7 @@
     }
     try {
       store.put(await api.updateSilo(e.silo.slug, {
-        ...toInput(e.silo), name: s.name.trim(), domains: s.domains, vpn: buildVpn(s.vpn), web, rules: s.rules,
+        name: s.name.trim(), domains: s.domains, vpn: buildVpn(s.vpn), web, rules: s.rules,
         storage: s.storage, timezone: s.timezone.trim(), lang: s.lang,
       }));
       d = fresh();
@@ -97,6 +98,7 @@
 </script>
 
 <div class="stack loose">
+  <SpeedCard {e} />
   <section class="card stack">
     <h2>Tracker</h2>
     <div class="two"><Text label="Name" bind:value={d.name} error={bad.name} maxlength={60} hint="Short name: {e.silo.slug}. It can’t be changed." /></div>

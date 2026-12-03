@@ -241,6 +241,11 @@ func TestPrefs(t *testing.T) {
 	if d, err := c.EnforcePrefs(ctx); err != nil || len(d) != 0 {
 		t.Fatal(d, err)
 	}
+	// Would download a country list from an outside site.
+	f.prefs["resolve_peer_countries"] = true
+	if d, err := c.EnforcePrefs(ctx); err != nil || fmt.Sprint(d) != "[resolve_peer_countries]" || f.prefs["resolve_peer_countries"] != false {
+		t.Fatal(d, err)
+	}
 	f.prefs["dht"], f.prefs["current_network_interface"], f.prefs["announce_port"] = true, "eth0", 5
 	f.prefs["scan_dirs"] = map[string]any{"/x": 0}
 	d, err := c.EnforcePrefs(ctx)

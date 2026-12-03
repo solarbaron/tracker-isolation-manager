@@ -2,6 +2,7 @@
   import { api } from '../lib/api';
   import { plural, ratio, speed } from '../lib/format';
   import { link } from '../lib/router.svelte';
+  import { limitWords } from '../lib/speed';
   import { store } from '../lib/store.svelte';
   import { reminders, webExitWords } from '../lib/words';
   import type { Entry } from '../lib/types';
@@ -13,6 +14,7 @@
   const s = $derived(e.state);
   const todo = $derived(reminders(e));
   const trouble = $derived(s.phase === 'blocked' || s.phase === 'failed');
+  const max = $derived(e.silo.limits);
   const off = $derived(s.phase === 'stopped');
 </script>
 
@@ -41,8 +43,8 @@
   </dl>
 
   <dl class="figures num">
-    <div><dt>Down</dt><dd>{speed(s.down_speed)}</dd></div>
-    <div><dt>Up</dt><dd>{speed(s.up_speed)}</dd></div>
+    <div><dt>Down</dt><dd>{speed(s.down_speed)}{#if max.down_kib}<span class="soft limit">{limitWords(max.down_kib)}</span>{/if}</dd></div>
+    <div><dt>Up</dt><dd>{speed(s.up_speed)}{#if max.up_kib}<span class="soft limit">{limitWords(max.up_kib)}</span>{/if}</dd></div>
     <div><dt>Ratio</dt><dd title="uploaded ÷ downloaded">{ratio(s.ratio)}</dd></div>
     <div><dt>Torrents</dt><dd>{s.torrents}</dd></div>
   </dl>
@@ -135,6 +137,11 @@
   .figures dd {
     font-weight: 600;
     white-space: nowrap;
+  }
+  .limit {
+    display: block;
+    font-size: 0.8125rem;
+    font-weight: 400;
   }
   .todo {
     display: flex;

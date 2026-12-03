@@ -200,7 +200,7 @@ func newLab(t *testing.T) *lab {
 	l.m = NewMux(l.store, Options{Gate: func(slug string) (string, string) {
 		h, p, _ := net.SplitHostPort(l.gates[slug])
 		return h, p
-	}}).(*mux)
+	}, Pause: -1}).(*mux)
 	l.m.direct = func(context.Context, string, string) (net.Conn, error) {
 		l.direct.Add(1)
 		return (&net.Dialer{}).Dial("tcp", tlsSite.Listener.Addr().String())
@@ -967,6 +967,140 @@ func TestTooManyAtOnce(t *testing.T) {
 	}
 }
 
+func TestPauseDefault(t *testing.T) {
+	for in, want := range map[time.Duration]time.Duration{0: 6 * time.Second, -1: -1, time.Second: time.Second} {
+		if m := NewMux(&fakeStore{}, Options{Pause: in}).(*mux); m.pause != want {
+			t.Error(in, m.pause)
+		}
+	}
+}
+
+// Connections that come in the same moment must not go out in the same moment.
+func TestPauseSpreads(t *testing.T) {
+	l := newLab(t)
+	l.m.pause = 600 * time.Millisecond
+	took := make(chan time.Duration, 40)
+	for i := 0; i < cap(took); i++ {
+		go func() {
+			start := time.Now()
+			if i%2 == 0 {
+				l.client("aa", "pw-aa").Get("https://tracker-a.org/")
+			} else {
+				l.client("plain", "pw-plain").Get("http://tracker-p.org/")
+			}
+			took <- time.Since(start)
+		}()
+	}
+	var first, last time.Duration = time.Hour, 0
+	for i := 0; i < cap(took); i++ {
+		d := <-took
+		first, last = min(first, d), max(last, d)
+	}
+	// The chance that 40 random pauses all lie this close together is nil.
+	if last-first < 200*time.Millisecond || last > 5*time.Second {
+		t.Error(first, last)
+	}
+	if n := l.dials.Load(); n != 40 {
+		t.Error(n)
+	}
+}
+
+// Refusals and the general login are not held.
+func TestPauseOnlyForTrackers(t *testing.T) {
+	l := newLab(t)
+	l.m.pause = time.Hour
+	start := time.Now()
+	if a, b := l.connect("aa", "pw-aa", "tracker-b.org:443"), l.connect("aa", "pw-aa", "prowlarr.servarr.com:443"); a != 403 || b != 403 {
+		t.Error(a, b)
+	}
+	if code := l.connect(GeneralUser, "gp", "prowlarr.servarr.com:443"); code != 200 {
+		t.Error(code)
+	}
+	l.m.ready = func(string) error { return errors.New("stopped") }
+	if code := l.connect("aa", "pw-aa", "tracker-a.org:443"); code != 503 {
+		t.Error(code)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Error("held")
+	}
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal(what)
+		}
+	}
+}
+
+// A client that hangs up gives its place back at once and nothing goes out. One
+// that waits keeps its place.
+func TestPauseEndsWithTheClient(t *testing.T) {
+	l := newLab(t)
+	l.m.pause = time.Hour
+	l.m.slots = make(chan struct{}, 2)
+	const connect = "CONNECT tracker-a.org:443 HTTP/1.1\r\nHost: tracker-a.org:443\r\n"
+	const plain = "GET http://tracker-p.org/ HTTP/1.1\r\nHost: tracker-p.org\r\n"
+	a, b := l.conn(), l.conn()
+	io.WriteString(a, connect+auth("aa", "pw-aa")+"\r\n")
+	io.WriteString(b, plain+auth("plain", "pw-plain")+"\r\n")
+	eventually(t, "they do not wait", func() bool { return len(l.m.slots) == 2 })
+	if code := l.connect("aa", "pw-aa", "tracker-a.org:443"); code != 503 {
+		t.Error("a third one found a place:", code)
+	}
+	a.Close()
+	b.Close()
+	eventually(t, "they still wait", func() bool { return len(l.m.slots) == 0 })
+	l.noDials()
+}
+
+// Waiting must not block others.
+func TestPauseHoldsNothing(t *testing.T) {
+	l := newLab(t)
+	l.m.pause = time.Hour
+	c := l.conn()
+	io.WriteString(c, "CONNECT tracker-a.org:443 HTTP/1.1\r\nHost: tracker-a.org:443\r\n"+auth("aa", "pw-aa")+"\r\n")
+	eventually(t, "it does not wait", func() bool { return len(l.m.slots) == 1 })
+	if code := l.connect(GeneralUser, "gp", "indexers.prowlarr.com:443"); code != 200 {
+		t.Error(code)
+	}
+	if code := l.connect("aa", "wrong", "tracker-a.org:443"); code != 407 {
+		t.Error(code)
+	}
+}
+
+// A silo that is blocked during the pause stays quiet.
+func TestBlockedDuringPause(t *testing.T) {
+	l := newLab(t)
+	l.m.pause = 300 * time.Millisecond
+	var asked atomic.Int64
+	l.m.ready = func(string) error {
+		if asked.Add(1) == 1 {
+			return nil
+		}
+		return errors.New("blocked")
+	}
+	if code := l.connect("aa", "pw-aa", "tracker-a.org:443"); code != 503 {
+		t.Error(code)
+	}
+	l.noDials()
+}
+
+// The gate is looked up by its full name, so the search domain is never added.
+func TestGateNameIsFull(t *testing.T) {
+	old := gateDialer.Resolver
+	defer func() { gateDialer.Resolver = old }()
+	gateDialer.Resolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("no network")
+	}}
+	_, err := dialGate(context.Background(), "tcp", "tim-aa-gate:3129")
+	var de *net.DNSError
+	if !errors.As(err, &de) || de.Name != "tim-aa-gate." {
+		t.Error(err)
+	}
+}
+
 func TestEventFlood(t *testing.T) {
 	l := newLab(t)
 	for i := 0; i < maxKeys+50; i++ {
@@ -1050,7 +1184,10 @@ func TestDefaultGate(t *testing.T) {
 func TestLookupCore(t *testing.T) {
 	try := func(answers ...[]string) (string, error) {
 		i := 0
-		return lookupCore(func(context.Context, string) ([]string, error) {
+		return lookupCore(func(_ context.Context, name string) ([]string, error) {
+			if name != "tim." {
+				t.Error("asked for", name)
+			}
 			a := answers[min(i, len(answers)-1)]
 			i++
 			if a == nil {

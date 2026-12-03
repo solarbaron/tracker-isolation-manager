@@ -59,7 +59,7 @@ func (h *Helper) browserConfig(s *spec.Silo, conf, pol, polText string) m {
 			"WEB_HOST_CLIPBOARD_SYNC=0"},
 		"HostConfig": m{"NetworkMode": s.LinkNet(), "Binds": []string{conf + ":/config", pol + ":/etc/firefox/policies/policies.json:ro"},
 			// No name server: the browser must ask the gate for everything.
-			"Dns": []string{"127.0.0.1"}, "RestartPolicy": m{"Name": "no"}, "LogConfig": logLimit, "ShmSize": 512 << 20,
+			"Dns": []string{"127.0.0.1"}, "DnsSearch": noSearch, "RestartPolicy": m{"Name": "no"}, "LogConfig": logLimit, "ShmSize": 512 << 20,
 			"Sysctls": m{"net.ipv6.conf.all.disable_ipv6": "1"},
 			// The image sets up its user as root and then drops to it. NET_BIND_SERVICE is
 			// stamped on its nginx file, which the kernel refuses to run without it.

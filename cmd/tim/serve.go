@@ -27,6 +27,7 @@ import (
 	"tim/internal/helper"
 	"tim/internal/helperclient"
 	"tim/internal/manager"
+	"tim/internal/netname"
 	"tim/internal/qbit"
 	"tim/internal/spec"
 	"tim/internal/store"
@@ -41,6 +42,9 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	if _, err := homeEcho(os.Getenv); err != nil {
+		return err
+	}
 	db, err := store.Open(envOr("TIM_DATA", "/data"))
 	if err != nil {
 		return err
@@ -52,14 +56,10 @@ func serve() error {
 
 	hc := helperclient.New(envOr("TIM_HELPER_SOCK", "/run/tim/helper.sock"))
 	clients := &qbitPool{m: map[string]*qbit.Client{}}
-	mgr := manager.New(db, hc, manager.Options{
-		Qbit:        func(s core.Silo) manager.QbitClient { return managerQbit{clients.get(&s)} },
-		HomeIP:      os.Getenv("TIM_HOME_IP"),
-		ForcedPrefs: qbit.ForcedPrefs,
-	})
+	mgr := manager.New(db, hc, managerOptions(os.Getenv, clients))
 
 	alias := envOr("TIM_CORE_ALIAS", "tim")
-	inside := &coreNet{alias: alias}
+	inside := &coreNet{alias: alias, found: make(chan struct{})}
 	deps := api.Deps{
 		Store: db, Auth: db, Manager: mgr, Update: mgr.Update,
 		Torrents: apiTorrents{clients},
@@ -91,7 +91,11 @@ func serve() error {
 		SecureCookie:   os.Getenv("TIM_SECURE_COOKIE") == "1",
 	}
 
-	apps := arrApps{db, alias, &sync.Mutex{}}
+	if dir := os.Getenv("TIM_PROWLARR_DIR"); dir != "" {
+		deps.ProwlarrURL = strings.TrimRight(envOr("TIM_PROWLARR_URL", "http://prowlarr:9696"), "/")
+		deps.ProwlarrKey = func() (string, error) { return arr.ReadKey(dir) }
+	}
+	apps := newArrApps(db, alias, deps.ProwlarrURL, inside.subnet)
 	deps.Arr = apps
 	seeder := cross.New(crossDeps(db, hc, mgr, clients, apps))
 	deps.Cross = seeder.API()
@@ -104,9 +108,9 @@ func serve() error {
 			return "", "", ""
 		}
 		return qbitURL(slug), s.Spec.QbitUser, s.Spec.QbitPass
-	}))
+	}, guard.Options{Up: mgr.Running, HTTP: siloHTTP}))
 	guardSrv.ReadTimeout, guardSrv.WriteTimeout = 2*time.Minute, 3*time.Minute
-	muxSrv := egress.NewServer(egress.NewMux(db, egress.Options{Ready: ready(mgr)}))
+	muxSrv := egress.NewServer(egress.NewMux(db, muxOptions(os.Getenv, ready(mgr))))
 
 	l, err := listenPage(envOr("TIM_LISTEN", ":8420"), os.Getenv("TIM_LISTEN_ALIAS"))
 	if err != nil {
@@ -152,6 +156,45 @@ func serve() error {
 	<-managed
 	work.Wait()
 	return err
+}
+
+// testMode turns the random pauses off. Only the tests set this. They use pretend
+// sites, so nobody can see that silos belong together, and waiting would only make
+// them slow.
+func testMode(env func(string) string) bool {
+	return env("TIM_TEST_MODE") == "i-understand-this-is-unsafe"
+}
+
+func muxOptions(env func(string) string, ready func(slug string) error) egress.Options {
+	o := egress.Options{Ready: ready}
+	if testMode(env) {
+		o.Pause = -1
+	}
+	return o
+}
+
+// homeEcho is the site asked for the home address, "" for the usual one. Without
+// this check a typing mistake would only show as silos that are all blocked.
+func homeEcho(env func(string) string) (string, error) {
+	h := strings.ToLower(strings.TrimSpace(env("TIM_HOME_ECHO_HOST")))
+	if h != "" && !spec.ValidDomain(h) {
+		return "", errors.New("TIM_HOME_ECHO_HOST must be a plain name like checkip.amazonaws.com")
+	}
+	return h, nil
+}
+
+func managerOptions(env func(string) string, clients *qbitPool) manager.Options {
+	echo, _ := homeEcho(env) // serve has checked it
+	o := manager.Options{
+		Qbit:        func(s core.Silo) manager.QbitClient { return managerQbit{clients.get(&s)} },
+		HomeIP:      env("TIM_HOME_IP"),
+		HomeEcho:    echo,
+		ForcedPrefs: qbit.ForcedPrefs,
+	}
+	if testMode(env) {
+		o.HomeGap, o.AskGap, o.StartSpread, o.RecheckSpread = -1, -1, -1, -1
+	}
+	return o
 }
 
 func envOr(k, d string) string {
@@ -223,20 +266,10 @@ func qbitURL(slug string) string {
 	return "http://" + (&spec.Silo{Slug: slug}).GateName() + ":" + gate.PortQbit
 }
 
-// siloHTTP reaches the gates. The dot added to a name stops a missing gate from
-// being looked up with the home network's search domain.
+// siloHTTP reaches the gates.
 var siloHTTP = &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{
 	Proxy: nil, MaxIdleConnsPerHost: 4, IdleConnTimeout: 30 * time.Second, ResponseHeaderTimeout: 45 * time.Second,
-	DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, err
-		}
-		if net.ParseIP(host) == nil && !strings.Contains(host, ".") {
-			host += "."
-		}
-		return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, net.JoinHostPort(host, port))
-	},
+	DialContext: netname.Dial(&net.Dialer{Timeout: 10 * time.Second}),
 }}
 
 // qbitPool keeps one logged-in client per silo.
@@ -295,6 +328,9 @@ func (q managerQbit) Pause(ctx context.Context, hashes []string) error {
 		return nil
 	}
 	return q.c.Pause(ctx, hashes...)
+}
+func (q managerQbit) SetLimits(ctx context.Context, down, up int64) error {
+	return q.c.SetLimits(ctx, down, up)
 }
 func (q managerQbit) SetPort(ctx context.Context, port int) error { return q.c.SetPort(ctx, port) }
 
@@ -358,6 +394,8 @@ func (a apiTorrents) Delete(ctx context.Context, s *core.Silo, hash string, file
 
 // --- cross-seed ---
 
+var errNotRunning = errors.New("the silo is not running")
+
 func crossDeps(db core.Store, hc core.Helper, mgr *manager.Manager, pool *qbitPool, apps arrApps) cross.Deps {
 	phase := func(slug string) core.Phase {
 		if st, found := mgr.State(slug); found {
@@ -366,6 +404,10 @@ func crossDeps(db core.Store, hc core.Helper, mgr *manager.Manager, pool *qbitPo
 		return core.Stopped
 	}
 	client := func(ctx context.Context, slug string) (*qbit.Client, *core.Silo, error) {
+		// A silo that is not there must not be looked up in the home network's DNS.
+		if p := phase(slug); p != core.Running && p != core.Checking {
+			return nil, nil, errNotRunning
+		}
 		s, err := db.GetSilo(ctx, slug)
 		if err != nil {
 			return nil, nil, err
@@ -400,7 +442,7 @@ func crossDeps(db core.Store, hc core.Helper, mgr *manager.Manager, pool *qbitPo
 				return err
 			}
 			if phase(slug) != core.Running {
-				return errors.New("the silo is not running")
+				return errNotRunning
 			}
 			yes, no := true, false
 			return addTorrent(ctx, c, s, torrent, qbit.AddOptions{SavePath: savePath, Category: category,
@@ -420,99 +462,8 @@ func crossDeps(db core.Store, hc core.Helper, mgr *manager.Manager, pool *qbitPo
 			}
 			return c.Resume(ctx, hash)
 		},
-		Prowlarr: func(ctx context.Context) (cross.Prowlarr, error) {
-			a, err := apps.Load(ctx)
-			if err == nil && (a.Prowlarr.URL == "" || a.Prowlarr.Key == "") {
-				err = errors.New("add Prowlarr in the settings first")
-			}
-			return cross.Prowlarr{URL: a.Prowlarr.URL, Key: a.Prowlarr.Key}, err
-		},
+		Prowlarr: apps.forCross,
 	}
-}
-
-// --- Prowlarr, Sonarr, Radarr, Lidarr ---
-
-type arrApps struct {
-	db   core.Store
-	host string // our name on tim-core
-	one  *sync.Mutex
-}
-
-const arrKey = "arr" // setting that holds api.ArrSettings
-
-// arrHTTP never uses a proxy from our own environment.
-var arrHTTP = &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: nil, IdleConnTimeout: 30 * time.Second,
-	DialContext: (&net.Dialer{Timeout: 10 * time.Second}).DialContext, TLSHandshakeTimeout: 10 * time.Second}}
-
-func (a arrApps) Load(ctx context.Context) (api.ArrSettings, error) {
-	var s api.ArrSettings
-	_, err := a.db.GetSetting(ctx, arrKey, &s)
-	return s, err
-}
-
-func (a arrApps) Save(ctx context.Context, s api.ArrSettings) error {
-	return a.db.PutSetting(ctx, arrKey, s)
-}
-
-func (a arrApps) config(ctx context.Context) ([]core.Silo, arr.Config, error) {
-	s, err := a.Load(ctx)
-	if err != nil {
-		return nil, arr.Config{}, err
-	}
-	c := arr.Config{Prowlarr: arr.Server{URL: s.Prowlarr.URL, Key: s.Prowlarr.Key}, Host: a.host, HTTP: arrHTTP}
-	for _, x := range s.Apps {
-		c.Apps = append(c.Apps, arr.AppConfig{ID: x.ID, Kind: x.Kind, Name: x.Name, URL: x.URL, Key: x.Key})
-	}
-	if _, err := a.db.GetSetting(ctx, egress.GeneralPassKey, &c.GeneralPass); err != nil {
-		return nil, c, err
-	}
-	silos, err := a.db.ListSilos(ctx)
-	return silos, c, err
-}
-
-func (a arrApps) Indexers(ctx context.Context) ([]api.Indexer, error) {
-	_, c, err := a.config(ctx)
-	if err == nil && c.Prowlarr.URL == "" {
-		err = errors.New("add Prowlarr in the settings first")
-	}
-	if err != nil {
-		return nil, err
-	}
-	l, err := arr.NewProwlarr(c.Prowlarr.URL, c.Prowlarr.Key, c.HTTP).Indexers(ctx)
-	out := make([]api.Indexer, 0, len(l))
-	for _, x := range l {
-		out = append(out, api.Indexer(x))
-	}
-	return out, err
-}
-
-func findings(l []arr.Finding) []api.Finding {
-	out := make([]api.Finding, 0, len(l))
-	for _, f := range l {
-		out = append(out, api.Finding(f))
-	}
-	return out
-}
-
-func (a arrApps) Audit(ctx context.Context) ([]api.Finding, error) {
-	silos, c, err := a.config(ctx)
-	if err != nil {
-		return nil, err
-	}
-	l, err := arr.Audit(ctx, silos, c)
-	return findings(l), err
-}
-
-// Sync runs one at a time: two would undo each other's steps.
-func (a arrApps) Sync(ctx context.Context) ([]string, []api.Finding, error) {
-	a.one.Lock()
-	defer a.one.Unlock()
-	silos, c, err := a.config(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	changes, l, err := arr.Sync(ctx, silos, c)
-	return changes, findings(l), err
 }
 
 // --- ports 8421 and 8422 ---
@@ -520,9 +471,42 @@ func (a arrApps) Sync(ctx context.Context) ([]string, []api.Finding, error) {
 // coreNet opens ports on our address on tim-core and nowhere else.
 type coreNet struct {
 	alias string
+	found chan struct{} // closed once addr is known
 	mu    sync.Mutex
 	text  string
+	addr  netip.Addr
 }
+
+func (c *coreNet) set(addr string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.addr.IsValid() {
+		close(c.found)
+	}
+	c.addr = netip.MustParseAddr(addr).Unmap()
+}
+
+// subnet is the network tim-core: the one of the interface that has our address on
+// it. At the start it waits a little for the address. An unknown one is an error.
+func (c *coreNet) subnet(ctx context.Context) (netip.Prefix, error) {
+	select {
+	case <-c.found:
+	case <-ctx.Done():
+	case <-time.After(coreWait):
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, i := range interfaces() {
+		for _, p := range i.nets {
+			if c.addr.IsValid() && p.Addr() == c.addr {
+				return p.Masked(), nil
+			}
+		}
+	}
+	return netip.Prefix{}, errors.New("TIM's own address on the network tim-core is not known")
+}
+
+var coreWait = 10 * time.Second
 
 func (c *coreNet) warnings() []string {
 	c.mu.Lock()
@@ -553,12 +537,15 @@ func (c *coreNet) run(ctx context.Context, servers map[string]*http.Server) {
 	}
 	defer closeAll()
 	for ctx.Err() == nil {
-		addr, err := egress.LookupCoreAddr(c.alias)
+		addr, err := egress.LookupCoreAddr(netname.Full(c.alias))
 		if ctx.Err() != nil {
 			return
 		}
 		if err == nil && !ownAddress(addr) {
 			err = errors.New("it belongs to another machine")
+		}
+		if err == nil {
+			c.set(addr)
 		}
 		switch {
 		case err != nil:
@@ -692,7 +679,7 @@ func (p *pageListener) published() func(iface) bool {
 	if p.alias != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		if l, err := net.DefaultResolver.LookupNetIP(ctx, "ip", p.alias); err == nil && len(l) > 0 {
+		if l, err := net.DefaultResolver.LookupNetIP(ctx, "ip", netname.Full(p.alias)); err == nil && len(l) > 0 {
 			return func(i iface) bool {
 				for _, n := range i.nets {
 					for _, a := range l {

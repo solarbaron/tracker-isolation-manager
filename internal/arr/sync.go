@@ -31,7 +31,7 @@ func Sync(ctx context.Context, silos []core.Silo, cfg Config) (changes []string,
 		}
 	}
 	if w.cfg.GeneralPass == "" {
-		return nil, nil, errors.New("the general proxy login has no password yet")
+		return nil, nil, errNoGeneralPass
 	}
 	if w.ps, err = w.p.load(ctx); err != nil {
 		return nil, nil, err
@@ -133,19 +133,9 @@ func (w *work) syncProwlarr(ctx context.Context) (woke bool, err error) {
 }
 
 func (w *work) setProwlarr(ctx context.Context) error {
-	if w.hostWrong() != "" {
-		h := w.ps.host
-		for k, v := range map[string]any{"proxyEnabled": true, "proxyType": "http", "proxyHostname": w.cfg.Host,
-			"proxyPort": w.cfg.MuxPort, "proxyUsername": generalUser, "proxyPassword": w.cfg.GeneralPass,
-			"proxyBypassLocalAddresses": true, "proxyBypassFilter": w.bypass()} {
-			h[k] = v
-		}
-		// Not fatal: an indexer that depends on this proxy is turned off anyway.
-		if err := w.p.call(ctx, "PUT", fmt.Sprintf("%s/%d", pHost, h.id()), h, nil); err != nil {
-			w.find("alarm", "Prowlarr", "The general proxy could not be set. "+err.Error()+".", false)
-		} else {
-			w.changed("Prowlarr: set the general proxy")
-		}
+	// Not fatal: an indexer that depends on this proxy is turned off anyway.
+	if err := w.setHost(ctx, false); err != nil {
+		w.find("alarm", "Prowlarr", "The general proxy could not be set. "+err.Error()+".", false)
 	}
 	for i := range w.silos {
 		if err := w.setSilo(ctx, &w.silos[i]); err != nil {
@@ -273,6 +263,11 @@ func (w *work) syncApp(ctx context.Context, a *App) error {
 	if s, err = a.load(ctx); err != nil {
 		return err
 	}
+	return w.tieIndexers(ctx, a, s)
+}
+
+// tieIndexers gives each indexer in an app its own silo's client.
+func (w *work) tieIndexers(ctx context.Context, a *App, s appState) error {
 	bases := w.bases()
 	for _, ix := range s.indexers {
 		id, ok := prowlarrID(ix, bases)
@@ -314,7 +309,7 @@ func (w *work) setClient(ctx context.Context, a *App, s appState, si *core.Silo)
 		c["removeCompletedDownloads"], c["removeFailedDownloads"] = false, false
 		c.setField(a.kind.categoryField, a.kind.category)
 	} else if c.str("implementation") != "QBittorrent" {
-		return fmt.Errorf("%s already has a client named %q that is not qBittorrent", a.name, c.str("name"))
+		return fmt.Errorf("%s already has a client named %q that is not qBittorrent", a.name, short(c.str("name")))
 	} else {
 		wrong = w.clientWrong(c, si)
 	}

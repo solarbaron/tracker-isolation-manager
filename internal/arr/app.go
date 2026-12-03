@@ -46,8 +46,9 @@ func (a *App) clientPath() string  { return a.kind.api + "/downloadclient" }
 type appState struct{ clients, indexers []obj }
 
 func (a *App) load(ctx context.Context) (s appState, err error) {
-	if s.clients, err = a.list(ctx, a.clientPath()); err == nil {
-		s.indexers, err = a.list(ctx, a.indexerPath())
+	r := newRoom() // one for both
+	if s.clients, err = a.listIn(ctx, r, a.clientPath()); err == nil {
+		s.indexers, err = a.listIn(ctx, r, a.indexerPath())
 	}
 	return s, err
 }

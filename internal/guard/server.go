@@ -12,8 +12,20 @@ import (
 	"time"
 
 	"tim/internal/core"
+	"tim/internal/netname"
 	"tim/internal/qbit"
 )
+
+// Options of a server. The zero value works.
+type Options struct {
+	// Up reports whether a silo is running. If it is not, its torrent client is
+	// not even dialed: the name of a container that is not there would be looked
+	// up in the home network. nil = always try.
+	Up func(slug string) bool
+	// HTTP reaches the torrent clients. nil = an own client, which looks up
+	// container names without the home network's search domain.
+	HTTP *http.Client
+}
 
 // Server looks like qBittorrent to Sonarr, Radarr, Lidarr and cross-seed.
 // Nothing that comes in is passed on as it is: each request is read, checked and
@@ -21,6 +33,8 @@ import (
 type Server struct {
 	store  core.Store
 	target func(slug string) (baseURL, user, pass string)
+	o      Options
+	dialer net.Dialer // used if Options.HTTP is nil
 
 	sess  *sessions
 	fails *failures
@@ -31,16 +45,22 @@ type Server struct {
 	clients map[string]*qbit.Client
 }
 
-func NewServer(store core.Store, target func(slug string) (baseURL, user, pass string)) http.Handler {
-	return newServer(store, target, time.Now)
+func NewServer(store core.Store, target func(slug string) (baseURL, user, pass string), o Options) http.Handler {
+	return newServer(store, target, o, time.Now)
 }
 
-func newServer(store core.Store, target func(slug string) (baseURL, user, pass string), now func() time.Time) *Server {
-	return &Server{store: store, target: target,
+func newServer(store core.Store, target func(slug string) (baseURL, user, pass string), o Options, now func() time.Time) *Server {
+	s := &Server{store: store, target: target, o: o, dialer: net.Dialer{Timeout: 10 * time.Second},
 		sess:  &sessions{m: map[[32]byte]*session{}, now: now},
 		fails: &failures{m: map[string]*counter{}, now: now},
 		evs:   &eventLimit{m: map[string]*eventSeen{}, now: now},
 		adds:  make(chan struct{}, 2), clients: map[string]*qbit.Client{}}
+	if o.HTTP == nil {
+		// The default transport reads HTTP_PROXY. Never use a proxy here.
+		s.o.HTTP = &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 4, IdleConnTimeout: 30 * time.Second,
+			ResponseHeaderTimeout: 45 * time.Second, DialContext: netname.Dial(&s.dialer)}}
+	}
+	return s
 }
 
 const cookieName = "SID"
@@ -174,7 +194,11 @@ func (s *Server) event(ctx context.Context, slug, t string) {
 	s.store.AddEvent(ctx, slug, "warn", t)
 }
 
+// client is nil for a silo that is not running.
 func (s *Server) client(slug string) *qbit.Client {
+	if s.o.Up != nil && !s.o.Up(slug) {
+		return nil
+	}
 	base, user, pass := s.target(slug)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -189,7 +213,7 @@ func (s *Server) client(slug string) *qbit.Client {
 	if base == "" {
 		return nil
 	}
-	c = qbit.New(base, user, pass, nil)
+	c = qbit.New(base, user, pass, s.o.HTTP)
 	s.clients[slug] = c
 	return c
 }

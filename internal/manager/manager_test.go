@@ -50,9 +50,8 @@ func TestStartOrder(t *testing.T) {
 		t.Errorf("port not synced: %s", got)
 	}
 	for _, e := range []string{"Starting.", "Checking.", "Running."} {
-		if w.store.count("alpha", "info", e) != 1 {
-			t.Errorf("event %q missing", e)
-		}
+		// The phase is set first, the event comes a moment later.
+		eventually(t, "event "+e, func() bool { return w.store.count("alpha", "info", e) == 1 })
 	}
 	if !r.m.WebAllowed("alpha") {
 		t.Error("the website should be allowed")
@@ -189,7 +188,7 @@ func TestBookUnderLoad(t *testing.T) {
 		wg.Go(func() {
 			for ip := range 10 {
 				a := fmt.Sprint("10.0.0.", ip)
-				taken, err := m.book.claim(bg, s, []string{a}, nil)
+				taken, err := m.book.claim(bg, s, "", []string{a}, nil, nil)
 				if err != nil {
 					t.Error(err)
 				}
@@ -245,13 +244,13 @@ func TestReservedAddressRunsOut(t *testing.T) {
 	w.store.PutSilo(nil, &core.Silo{Spec: testSpec("alpha")})
 	w.store.PutSilo(nil, &core.Silo{Spec: testSpec("beta")})
 	w.store.PutSetting(nil, bookKey, map[string]owner{
-		"10.0.0.1": {"alpha", time.Now().Add(-31 * 24 * time.Hour)},
-		"10.0.0.2": {"alpha", time.Now().Add(-29 * 24 * time.Hour)},
-		"10.0.0.3": {"deleted", time.Now()},
+		"10.0.0.1": {Slug: "alpha", At: time.Now().Add(-31 * 24 * time.Hour)},
+		"10.0.0.2": {Slug: "alpha", At: time.Now().Add(-29 * 24 * time.Hour)},
+		"10.0.0.3": {Slug: "deleted", At: time.Now()},
 	})
 	m := New(w.store, w, w.options())
 	ips := []string{"10.0.0.1", "10.0.0.2", "10.0.0.3"}
-	taken, err := m.book.claim(bg, "beta", ips, nil)
+	taken, err := m.book.claim(bg, "beta", "", ips, nil, nil)
 	if err != nil || len(taken) != 1 || taken["10.0.0.2"] != "alpha" {
 		t.Fatal(taken, err)
 	}
@@ -299,9 +298,7 @@ func TestContainersVanish(t *testing.T) {
 			r.phase("alpha", core.Running)
 			w.with(func() { f.parts[part] = helper.PartState{State: "exited"} })
 			r.phase("alpha", phase)
-			if w.up("alpha") {
-				t.Error("torrents still run")
-			}
+			eventually(t, "torrents stopped", func() bool { return !w.up("alpha") }) // the phase is set first
 			r.phase("alpha", core.Running)
 		})
 	}
@@ -927,8 +924,10 @@ func TestHomeIP(t *testing.T) {
 	w := newWorld(t)
 	r := w.run() // no silos at all
 	eventually(t, "learned", func() bool { return r.m.HomeIP() == "10.9.9.9" })
-	w.with(func() { w.home = "10.9.9.8" })
-	eventually(t, "changed", func() bool { return r.m.HomeIP() == "10.9.9.8" })
+	for _, ip := range []string{"10.9.9.8", "10.9.9.7", "10.9.9.6"} { // again and again
+		w.with(func() { w.home = ip })
+		eventually(t, "changed", func() bool { return r.m.HomeIP() == ip })
+	}
 	w.with(func() { w.homeE = errors.New("no answer") })
 	eventually(t, "too old", func() bool { return r.m.HomeIP() == "" })
 }

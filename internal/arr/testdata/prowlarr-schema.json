@@ -1,0 +1,927 @@
+[
+ {
+  "indexerUrls": [
+   "https://trka.test/",
+   "https://www.trka.test/",
+   "http://trka.test/",
+   "https://elsewhere.test/"
+  ],
+  "legacyUrls": [],
+  "definitionName": "timtesta",
+  "description": "Tim Test A is a test",
+  "language": "en-US",
+  "enable": true,
+  "redirect": false,
+  "supportsRss": true,
+  "supportsSearch": true,
+  "supportsRedirect": false,
+  "supportsPagination": false,
+  "appProfileId": 0,
+  "protocol": "torrent",
+  "privacy": "private",
+  "capabilities": {},
+  "priority": 25,
+  "downloadClientId": 0,
+  "added": "0001-01-01T00:00:00Z",
+  "sortName": "tim test",
+  "name": "Tim Test A",
+  "fields": [
+   {
+    "order": 0,
+    "name": "definitionFile",
+    "value": "timtesta",
+    "type": "textbox",
+    "advanced": false,
+    "hidden": "hidden",
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 1,
+    "name": "baseUrl",
+    "label": "Base Url",
+    "helpText": "Select which base url Prowlarr will use for requests to the site",
+    "type": "select",
+    "advanced": false,
+    "selectOptionsProviderAction": "getUrls",
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 2,
+    "name": "baseSettings.queryLimit",
+    "label": "Query Limit",
+    "helpText": "The number of max queries as specified by the respective unit that Prowlarr will allow to the site",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 3,
+    "name": "baseSettings.grabLimit",
+    "label": "Grab Limit",
+    "helpText": "The number of max grabs as specified by the respective unit that Prowlarr will allow to the site",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 4,
+    "name": "baseSettings.limitsUnit",
+    "label": "Limits Unit",
+    "helpText": "The unit of time for counting limits per indexer",
+    "value": 0,
+    "type": "select",
+    "advanced": true,
+    "selectOptions": [
+     {
+      "value": 0,
+      "name": "Day",
+      "order": 0,
+      "hint": "(0)"
+     },
+     {
+      "value": 1,
+      "name": "Hour",
+      "order": 1,
+      "hint": "(1)"
+     }
+    ],
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 5,
+    "name": "baseSettings.queryTimeout",
+    "label": "Query Timeout",
+    "unit": "seconds",
+    "helpText": "How long to wait for a response from this indexer before giving up. Leave empty to use the default (100 seconds)",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 6,
+    "name": "torrentBaseSettings.appMinimumSeeders",
+    "label": "Apps Minimum Seeders",
+    "helpText": "Minimum seeders required by the Applications for the indexer to grab, empty is Sync profile's default",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 7,
+    "name": "torrentBaseSettings.seedRatio",
+    "label": "Seed Ratio",
+    "helpText": "The ratio a torrent should reach before stopping, empty uses the download client's default. Ratio should be at least 1.0 and follow the indexers rules",
+    "type": "number",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": true
+   },
+   {
+    "order": 8,
+    "name": "torrentBaseSettings.seedTime",
+    "label": "Seed Time",
+    "unit": "minutes",
+    "helpText": "The time a torrent should be seeded before stopping, empty uses the download client's default",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 9,
+    "name": "torrentBaseSettings.packSeedTime",
+    "label": "Pack Seed Time",
+    "unit": "minutes",
+    "helpText": "The time a pack (season or discography) torrent should be seeded before stopping, empty is app's default",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 10,
+    "name": "torrentBaseSettings.preferMagnetUrl",
+    "label": "Prefer Magnet URL",
+    "helpText": "When enabled, this indexer will prefer the use of magnet URLs for grabs with fallback to torrent links",
+    "value": false,
+    "type": "checkbox",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 0,
+    "name": "username",
+    "label": "Username",
+    "type": "textbox",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 1,
+    "name": "password",
+    "label": "Password",
+    "type": "password",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 2,
+    "name": "cookie",
+    "label": "Cookie",
+    "type": "textbox",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 3,
+    "name": "info_cookie",
+    "label": "How to get the Cookie",
+    "helpLink": "https://wiki.servarr.com/useful-tools#finding-cookies",
+    "value": "<ol><li>Login to this tracker with your browser</li><li>If present in the login page, ensure you have the <b>Remember me</b> ticked and the <b>Log Me Out if IP Changes</b> unticked when you login</li><li>Navigate to the web site's torrent search page to view the list of available torrents for download</li><li>Open the <b>DevTools</b> panel by pressing <b>F12</b></li><li>Select the <b>Network</b> tab</li><li>Click on the <b>Doc</b> button (Chrome Browser) or <b>HTML</b> button (FireFox)</li><li>Refresh the page by pressing <b>F5</b></li><li>Click on the first row entry</li><li>Select the <b>Headers</b> tab on the Right panel</li><li>Find <b>'cookie:'</b> in the <b>Request Headers</b> section</li><li><b>Select</b> and <b>Copy</b> the whole cookie string <i>(everything after 'cookie: ')</i> and <b>Paste</b> here.</li></ol>",
+    "type": "info",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 4,
+    "name": "freeleech",
+    "label": "Search freeleech only",
+    "value": false,
+    "type": "checkbox",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 5,
+    "name": "sort",
+    "label": "Sort requested from site",
+    "value": 0,
+    "type": "select",
+    "advanced": false,
+    "selectOptions": [
+     {
+      "value": 0,
+      "name": "created",
+      "order": 0
+     },
+     {
+      "value": 1,
+      "name": "seeders",
+      "order": 0
+     }
+    ],
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 6,
+    "name": "info_tpp",
+    "label": "Results Per Page",
+    "value": "Set <b>Torrents per page:</b> to <b>100</b>.",
+    "type": "info",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   }
+  ],
+  "implementationName": "Cardigann",
+  "implementation": "Cardigann",
+  "configContract": "CardigannSettings",
+  "infoLink": "https://wiki.servarr.com/prowlarr/supported-indexers#timtesta",
+  "tags": []
+ },
+ {
+  "indexerUrls": [
+   "https://trkb.test/",
+   "https://www.trkb.test/",
+   "http://trkb.test/",
+   "https://elsewhere.test/"
+  ],
+  "legacyUrls": [],
+  "definitionName": "timtestb",
+  "description": "Tim Test B is a test",
+  "language": "en-US",
+  "enable": true,
+  "redirect": false,
+  "supportsRss": true,
+  "supportsSearch": true,
+  "supportsRedirect": false,
+  "supportsPagination": false,
+  "appProfileId": 0,
+  "protocol": "torrent",
+  "privacy": "semiPrivate",
+  "capabilities": {},
+  "priority": 25,
+  "downloadClientId": 0,
+  "added": "0001-01-01T00:00:00Z",
+  "sortName": "tim test b",
+  "name": "Tim Test B",
+  "fields": [
+   {
+    "order": 0,
+    "name": "definitionFile",
+    "value": "timtestb",
+    "type": "textbox",
+    "advanced": false,
+    "hidden": "hidden",
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 1,
+    "name": "baseUrl",
+    "label": "Base Url",
+    "helpText": "Select which base url Prowlarr will use for requests to the site",
+    "type": "select",
+    "advanced": false,
+    "selectOptionsProviderAction": "getUrls",
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 2,
+    "name": "baseSettings.queryLimit",
+    "label": "Query Limit",
+    "helpText": "The number of max queries as specified by the respective unit that Prowlarr will allow to the site",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 3,
+    "name": "baseSettings.grabLimit",
+    "label": "Grab Limit",
+    "helpText": "The number of max grabs as specified by the respective unit that Prowlarr will allow to the site",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 4,
+    "name": "baseSettings.limitsUnit",
+    "label": "Limits Unit",
+    "helpText": "The unit of time for counting limits per indexer",
+    "value": 0,
+    "type": "select",
+    "advanced": true,
+    "selectOptions": [
+     {
+      "value": 0,
+      "name": "Day",
+      "order": 0,
+      "hint": "(0)"
+     },
+     {
+      "value": 1,
+      "name": "Hour",
+      "order": 1,
+      "hint": "(1)"
+     }
+    ],
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 5,
+    "name": "baseSettings.queryTimeout",
+    "label": "Query Timeout",
+    "unit": "seconds",
+    "helpText": "How long to wait for a response from this indexer before giving up. Leave empty to use the default (100 seconds)",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 6,
+    "name": "torrentBaseSettings.appMinimumSeeders",
+    "label": "Apps Minimum Seeders",
+    "helpText": "Minimum seeders required by the Applications for the indexer to grab, empty is Sync profile's default",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 7,
+    "name": "torrentBaseSettings.seedRatio",
+    "label": "Seed Ratio",
+    "helpText": "The ratio a torrent should reach before stopping, empty uses the download client's default. Ratio should be at least 1.0 and follow the indexers rules",
+    "type": "number",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": true
+   },
+   {
+    "order": 8,
+    "name": "torrentBaseSettings.seedTime",
+    "label": "Seed Time",
+    "unit": "minutes",
+    "helpText": "The time a torrent should be seeded before stopping, empty uses the download client's default",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 9,
+    "name": "torrentBaseSettings.packSeedTime",
+    "label": "Pack Seed Time",
+    "unit": "minutes",
+    "helpText": "The time a pack (season or discography) torrent should be seeded before stopping, empty is app's default",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 10,
+    "name": "torrentBaseSettings.preferMagnetUrl",
+    "label": "Prefer Magnet URL",
+    "helpText": "When enabled, this indexer will prefer the use of magnet URLs for grabs with fallback to torrent links",
+    "value": false,
+    "type": "checkbox",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 0,
+    "name": "username",
+    "label": "Username",
+    "type": "textbox",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 1,
+    "name": "password",
+    "label": "Password",
+    "type": "password",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 2,
+    "name": "cookie",
+    "label": "Cookie",
+    "type": "textbox",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 3,
+    "name": "info_cookie",
+    "label": "How to get the Cookie",
+    "helpLink": "https://wiki.servarr.com/useful-tools#finding-cookies",
+    "value": "<ol><li>Login to this tracker with your browser</li><li>If present in the login page, ensure you have the <b>Remember me</b> ticked and the <b>Log Me Out if IP Changes</b> unticked when you login</li><li>Navigate to the web site's torrent search page to view the list of available torrents for download</li><li>Open the <b>DevTools</b> panel by pressing <b>F12</b></li><li>Select the <b>Network</b> tab</li><li>Click on the <b>Doc</b> button (Chrome Browser) or <b>HTML</b> button (FireFox)</li><li>Refresh the page by pressing <b>F5</b></li><li>Click on the first row entry</li><li>Select the <b>Headers</b> tab on the Right panel</li><li>Find <b>'cookie:'</b> in the <b>Request Headers</b> section</li><li><b>Select</b> and <b>Copy</b> the whole cookie string <i>(everything after 'cookie: ')</i> and <b>Paste</b> here.</li></ol>",
+    "type": "info",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 4,
+    "name": "freeleech",
+    "label": "Search freeleech only",
+    "value": false,
+    "type": "checkbox",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 5,
+    "name": "sort",
+    "label": "Sort requested from site",
+    "value": 0,
+    "type": "select",
+    "advanced": false,
+    "selectOptions": [
+     {
+      "value": 0,
+      "name": "created",
+      "order": 0
+     },
+     {
+      "value": 1,
+      "name": "seeders",
+      "order": 0
+     }
+    ],
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 6,
+    "name": "info_tpp",
+    "label": "Results Per Page",
+    "value": "Set <b>Torrents per page:</b> to <b>100</b>.",
+    "type": "info",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   }
+  ],
+  "implementationName": "Cardigann",
+  "implementation": "Cardigann",
+  "configContract": "CardigannSettings",
+  "infoLink": "https://wiki.servarr.com/prowlarr/supported-indexers#timtestb",
+  "tags": []
+ },
+ {
+  "indexerUrls": [
+   "https://pub.test/",
+   "https://www.pub.test/",
+   "http://pub.test/",
+   "https://elsewhere.test/"
+  ],
+  "legacyUrls": [],
+  "definitionName": "timpublic",
+  "description": "Tim Public is a test",
+  "language": "en-US",
+  "enable": true,
+  "redirect": false,
+  "supportsRss": true,
+  "supportsSearch": true,
+  "supportsRedirect": false,
+  "supportsPagination": false,
+  "appProfileId": 0,
+  "protocol": "torrent",
+  "privacy": "public",
+  "capabilities": {},
+  "priority": 25,
+  "downloadClientId": 0,
+  "added": "0001-01-01T00:00:00Z",
+  "sortName": "tim public",
+  "name": "Tim Public",
+  "fields": [
+   {
+    "order": 0,
+    "name": "definitionFile",
+    "value": "timpublic",
+    "type": "textbox",
+    "advanced": false,
+    "hidden": "hidden",
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 1,
+    "name": "baseUrl",
+    "label": "Base Url",
+    "helpText": "Select which base url Prowlarr will use for requests to the site",
+    "type": "select",
+    "advanced": false,
+    "selectOptionsProviderAction": "getUrls",
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 2,
+    "name": "baseSettings.queryLimit",
+    "label": "Query Limit",
+    "helpText": "The number of max queries as specified by the respective unit that Prowlarr will allow to the site",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 3,
+    "name": "baseSettings.grabLimit",
+    "label": "Grab Limit",
+    "helpText": "The number of max grabs as specified by the respective unit that Prowlarr will allow to the site",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 4,
+    "name": "baseSettings.limitsUnit",
+    "label": "Limits Unit",
+    "helpText": "The unit of time for counting limits per indexer",
+    "value": 0,
+    "type": "select",
+    "advanced": true,
+    "selectOptions": [
+     {
+      "value": 0,
+      "name": "Day",
+      "order": 0,
+      "hint": "(0)"
+     },
+     {
+      "value": 1,
+      "name": "Hour",
+      "order": 1,
+      "hint": "(1)"
+     }
+    ],
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 5,
+    "name": "baseSettings.queryTimeout",
+    "label": "Query Timeout",
+    "unit": "seconds",
+    "helpText": "How long to wait for a response from this indexer before giving up. Leave empty to use the default (100 seconds)",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 6,
+    "name": "torrentBaseSettings.appMinimumSeeders",
+    "label": "Apps Minimum Seeders",
+    "helpText": "Minimum seeders required by the Applications for the indexer to grab, empty is Sync profile's default",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 7,
+    "name": "torrentBaseSettings.seedRatio",
+    "label": "Seed Ratio",
+    "helpText": "The ratio a torrent should reach before stopping, empty uses the download client's default. Ratio should be at least 1.0 and follow the indexers rules",
+    "type": "number",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": true
+   },
+   {
+    "order": 8,
+    "name": "torrentBaseSettings.seedTime",
+    "label": "Seed Time",
+    "unit": "minutes",
+    "helpText": "The time a torrent should be seeded before stopping, empty uses the download client's default",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 9,
+    "name": "torrentBaseSettings.packSeedTime",
+    "label": "Pack Seed Time",
+    "unit": "minutes",
+    "helpText": "The time a pack (season or discography) torrent should be seeded before stopping, empty is app's default",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 10,
+    "name": "torrentBaseSettings.preferMagnetUrl",
+    "label": "Prefer Magnet URL",
+    "helpText": "When enabled, this indexer will prefer the use of magnet URLs for grabs with fallback to torrent links",
+    "value": false,
+    "type": "checkbox",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 0,
+    "name": "username",
+    "label": "Username",
+    "type": "textbox",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 1,
+    "name": "password",
+    "label": "Password",
+    "type": "password",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 2,
+    "name": "cookie",
+    "label": "Cookie",
+    "type": "textbox",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 3,
+    "name": "info_cookie",
+    "label": "How to get the Cookie",
+    "helpLink": "https://wiki.servarr.com/useful-tools#finding-cookies",
+    "value": "<ol><li>Login to this tracker with your browser</li><li>If present in the login page, ensure you have the <b>Remember me</b> ticked and the <b>Log Me Out if IP Changes</b> unticked when you login</li><li>Navigate to the web site's torrent search page to view the list of available torrents for download</li><li>Open the <b>DevTools</b> panel by pressing <b>F12</b></li><li>Select the <b>Network</b> tab</li><li>Click on the <b>Doc</b> button (Chrome Browser) or <b>HTML</b> button (FireFox)</li><li>Refresh the page by pressing <b>F5</b></li><li>Click on the first row entry</li><li>Select the <b>Headers</b> tab on the Right panel</li><li>Find <b>'cookie:'</b> in the <b>Request Headers</b> section</li><li><b>Select</b> and <b>Copy</b> the whole cookie string <i>(everything after 'cookie: ')</i> and <b>Paste</b> here.</li></ol>",
+    "type": "info",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 4,
+    "name": "freeleech",
+    "label": "Search freeleech only",
+    "value": false,
+    "type": "checkbox",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 5,
+    "name": "sort",
+    "label": "Sort requested from site",
+    "value": 0,
+    "type": "select",
+    "advanced": false,
+    "selectOptions": [
+     {
+      "value": 0,
+      "name": "created",
+      "order": 0
+     },
+     {
+      "value": 1,
+      "name": "seeders",
+      "order": 0
+     }
+    ],
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 6,
+    "name": "info_tpp",
+    "label": "Results Per Page",
+    "value": "Set <b>Torrents per page:</b> to <b>100</b>.",
+    "type": "info",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   }
+  ],
+  "implementationName": "Cardigann",
+  "implementation": "Cardigann",
+  "configContract": "CardigannSettings",
+  "infoLink": "https://wiki.servarr.com/prowlarr/supported-indexers#timpublic",
+  "tags": []
+ },
+ {
+  "indexerUrls": [
+   ""
+  ],
+  "legacyUrls": [],
+  "definitionName": "Torznab",
+  "description": "A Newznab-like api for torrents.",
+  "language": "en-US",
+  "encoding": "Unicode (UTF-8)",
+  "enable": true,
+  "redirect": false,
+  "supportsRss": true,
+  "supportsSearch": true,
+  "supportsRedirect": true,
+  "supportsPagination": true,
+  "appProfileId": 0,
+  "protocol": "torrent",
+  "privacy": "private",
+  "capabilities": {},
+  "priority": 25,
+  "downloadClientId": 0,
+  "added": "0001-01-01T00:00:00Z",
+  "sortName": "generic torznab",
+  "name": "Generic Torznab",
+  "fields": [
+   {
+    "order": 0,
+    "name": "baseUrl",
+    "label": "Url",
+    "value": "",
+    "type": "textbox",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 1,
+    "name": "apiPath",
+    "label": "API Path",
+    "helpText": "Path to the api, usually /api",
+    "value": "/api",
+    "type": "textbox",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 2,
+    "name": "apiKey",
+    "label": "API Key",
+    "helpText": "Site API Key",
+    "type": "textbox",
+    "advanced": false,
+    "privacy": "apiKey",
+    "isFloat": false
+   },
+   {
+    "order": 3,
+    "name": "torrentBaseSettings.appMinimumSeeders",
+    "label": "Apps Minimum Seeders",
+    "helpText": "Minimum seeders required by the Applications for the indexer to grab, empty is Sync profile's default",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 4,
+    "name": "torrentBaseSettings.seedRatio",
+    "label": "Seed Ratio",
+    "helpText": "The ratio a torrent should reach before stopping, empty uses the download client's default. Ratio should be at least 1.0 and follow the indexers rules",
+    "type": "number",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": true
+   },
+   {
+    "order": 5,
+    "name": "torrentBaseSettings.seedTime",
+    "label": "Seed Time",
+    "unit": "minutes",
+    "helpText": "The time a torrent should be seeded before stopping, empty uses the download client's default",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 6,
+    "name": "torrentBaseSettings.packSeedTime",
+    "label": "Pack Seed Time",
+    "unit": "minutes",
+    "helpText": "The time a pack (season or discography) torrent should be seeded before stopping, empty is app's default",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 7,
+    "name": "torrentBaseSettings.preferMagnetUrl",
+    "label": "Prefer Magnet URL",
+    "helpText": "When enabled, this indexer will prefer the use of magnet URLs for grabs with fallback to torrent links",
+    "value": false,
+    "type": "checkbox",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 8,
+    "name": "additionalParameters",
+    "label": "Additional Parameters",
+    "helpText": "Additional Newznab parameters",
+    "type": "textbox",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 9,
+    "name": "vipExpiration",
+    "label": "VIP Expiration",
+    "helpText": "Enter date (yyyy-mm-dd) for VIP Expiration or blank, Prowlarr will notify 1 week from expiration of VIP",
+    "value": "",
+    "type": "textbox",
+    "advanced": false,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 10,
+    "name": "baseSettings.queryLimit",
+    "label": "Query Limit",
+    "helpText": "The number of max queries as specified by the respective unit that Prowlarr will allow to the site",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 11,
+    "name": "baseSettings.grabLimit",
+    "label": "Grab Limit",
+    "helpText": "The number of max grabs as specified by the respective unit that Prowlarr will allow to the site",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 12,
+    "name": "baseSettings.limitsUnit",
+    "label": "Limits Unit",
+    "helpText": "The unit of time for counting limits per indexer",
+    "value": 0,
+    "type": "select",
+    "advanced": true,
+    "selectOptions": [
+     {
+      "value": 0,
+      "name": "Day",
+      "order": 0,
+      "hint": "(0)"
+     },
+     {
+      "value": 1,
+      "name": "Hour",
+      "order": 1,
+      "hint": "(1)"
+     }
+    ],
+    "privacy": "normal",
+    "isFloat": false
+   },
+   {
+    "order": 13,
+    "name": "baseSettings.queryTimeout",
+    "label": "Query Timeout",
+    "unit": "seconds",
+    "helpText": "How long to wait for a response from this indexer before giving up. Leave empty to use the default (100 seconds)",
+    "type": "number",
+    "advanced": true,
+    "privacy": "normal",
+    "isFloat": false
+   }
+  ],
+  "implementationName": "Torznab",
+  "implementation": "Torznab",
+  "configContract": "TorznabSettings",
+  "infoLink": "https://wiki.servarr.com/prowlarr/supported-indexers#torznab",
+  "tags": []
+ }
+]

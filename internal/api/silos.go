@@ -1,9 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -37,6 +39,7 @@ type siloView struct {
 	Storage     []string          `json:"storage"`
 	Rules       core.Rules        `json:"rules"`
 	Indexers    []int             `json:"indexers"`
+	Limits      core.Limits       `json:"limits"`
 	Cross       crossView         `json:"cross"`
 	CreatedAt   time.Time         `json:"created_at"`
 	PinnedWebIP string            `json:"pinned_web_ip"`
@@ -68,7 +71,7 @@ func viewSilo(s *core.Silo) siloView {
 		Web:         webView{Kind: s.Spec.Web.Kind, ViaVPN: s.Spec.Web.ViaVPN},
 		HasProxyURL: s.Spec.Web.ProxyURL != "",
 		Timezone:    s.Spec.Timezone, Lang: s.Spec.Lang, Storage: orEmpty(s.Spec.Storage),
-		Rules: s.Rules, Indexers: orEmpty(s.Indexers), Cross: viewCross(s.Cross),
+		Rules: s.Rules, Indexers: orEmpty(s.Indexers), Limits: s.Limits, Cross: viewCross(s.Cross),
 		CreatedAt: s.CreatedAt, PinnedWebIP: s.PinnedWebIP,
 	}
 	for k, x := range s.Spec.VPN {
@@ -158,6 +161,7 @@ type siloInput struct {
 	Storage  []string           `json:"storage"`
 	Rules    core.Rules         `json:"rules"`
 	Indexers []int              `json:"indexers"`
+	Limits   core.Limits        `json:"limits"`
 }
 
 func inputFrom(x *core.Silo) siloInput {
@@ -165,7 +169,7 @@ func inputFrom(x *core.Silo) siloInput {
 		Slug: x.Spec.Slug, Name: x.Name, Domains: slices.Clone(x.Spec.Domains),
 		Web:      webView{Kind: x.Spec.Web.Kind, ViaVPN: x.Spec.Web.ViaVPN},
 		Timezone: x.Spec.Timezone, Lang: x.Spec.Lang, Storage: slices.Clone(x.Spec.Storage),
-		Rules: x.Rules, Indexers: slices.Clone(x.Indexers),
+		Rules: x.Rules, Indexers: slices.Clone(x.Indexers), Limits: x.Limits,
 	}
 	// Decoding writes through these pointers.
 	in.Rules.LastLogin, in.Rules.ProxyExpires = clone(x.Rules.LastLogin), clone(x.Rules.ProxyExpires)
@@ -212,6 +216,7 @@ func (in *siloInput) apply(x *core.Silo, others []core.Silo) error {
 		return err
 	}
 	x.Rules = in.Rules
+	had := x.Indexers
 	x.Indexers = nil
 	for _, i := range in.Indexers {
 		if i < 1 {
@@ -221,9 +226,23 @@ func (in *siloInput) apply(x *core.Silo, others []core.Silo) error {
 			x.Indexers = append(x.Indexers, i)
 		}
 	}
-	if len(x.Indexers) > 50 {
+	if len(x.Indexers) > maxIndexers {
 		return fail(400, "There are too many Prowlarr searches.")
 	}
+	for i := range others {
+		for _, n := range x.Indexers {
+			// One that two silos list already must not stop other changes.
+			if !slices.Contains(had, n) && slices.Contains(others[i].Indexers, n) {
+				return fail(409, "The silo %q already has number %d in Prowlarr. Remove it there first.", others[i].Name, n)
+			}
+		}
+	}
+	for _, n := range []int64{in.Limits.Down, in.Limits.Up} {
+		if n < 0 || n > core.MaxLimit {
+			return fail(400, "A speed limit must be 0 to %d KiB per second. 0 means no limit.", core.MaxLimit)
+		}
+	}
+	x.Limits = in.Limits
 	return conflicts(x, others)
 }
 
@@ -321,46 +340,75 @@ func (s *Server) createSilo(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.event(r.Context(), slug, "info", "The silo was created.")
+	s.wakeProwlarr()
 	return ok(w, s.entry(x))
 }
 
 func (s *Server) updateSilo(w http.ResponseWriter, r *http.Request) error {
+	if _, err := s.silo(r); err != nil {
+		return err
+	}
+	var raw json.RawMessage
+	if err := readJSON(w, r, &raw); err != nil {
+		return err
+	}
+	s.save.Lock()
+	defer s.save.Unlock()
+	// Loaded under the lock: what is left out must stay as it is now, not as it
+	// was when the request began.
 	x, err := s.silo(r)
 	if err != nil {
 		return err
 	}
-	in := inputFrom(x)
-	if err := readJSON(w, r, &in); err != nil {
-		return err
+	in, given := inputFrom(x), map[string]json.RawMessage{}
+	if len(raw) > 0 && (json.Unmarshal(raw, &in) != nil || json.Unmarshal(raw, &given) != nil) {
+		return fail(400, "The request could not be read.")
 	}
 	slug := x.Spec.Slug
 	if in.Slug != slug {
 		return fail(400, "The short name of a silo cannot be changed.")
 	}
-	s.save.Lock()
-	defer s.save.Unlock()
 	all, err := s.d.Store.ListSilos(r.Context())
 	if err != nil {
 		return err
 	}
 	conf := s.conf(r.Context())
+	_, hasLimits := given["limits"]
+	onlyLimits := false
 	err = s.d.Update(r.Context(), slug, func(cur *core.Silo) error {
+		before := deepCopy(cur)
 		if err := in.apply(cur, others(all, slug)); err != nil {
 			return err
 		}
 		x = deepCopy(cur)
+		onlyLimits = len(given) == 1 && hasLimits || before.Limits != cur.Limits && sameButLimits(before, cur)
 		return checkServerRules(conf, cur)
 	})
 	if err != nil {
 		return err
 	}
+	if onlyLimits {
+		// The manager saw the change in Update. Apply would check the silo again,
+		// and that is not needed for a speed limit.
+		s.event(r.Context(), slug, "info", "The silo's speed limits were changed.")
+		return ok(w, s.entry(x))
+	}
 	s.event(r.Context(), slug, "info", "The silo's settings were changed.")
+	s.wakeProwlarr()
 	ctx, cancel := work(r, actionTime)
 	defer cancel()
 	if err := s.d.Manager.Apply(ctx, slug); err != nil {
 		return s.managerError("The settings were saved, but could not be applied", err, x)
 	}
 	return ok(w, s.entry(x))
+}
+
+func sameButLimits(a, b *core.Silo) bool {
+	x, y := deepCopy(a), deepCopy(b)
+	x.Limits, y.Limits = core.Limits{}, core.Limits{}
+	i, _ := json.Marshal(x)
+	j, _ := json.Marshal(y)
+	return bytes.Equal(i, j)
 }
 
 // conf returns nil while the helper cannot be reached.
@@ -415,6 +463,11 @@ func (s *Server) deleteSilo(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.views.forget(slug)
+	// A later silo with this name must not inherit a wish.
+	if err := s.changeWanted(ctx, func(w wishes) { delete(w, slug) }); err != nil {
+		log.Printf("api: the list of waiting trackers could not be saved: %s", helper.Redact(err.Error()))
+	}
+	s.wakeProwlarr()
 	s.event(ctx, "", "warn", "The silo "+slug+" was removed. Its torrent files were kept.")
 	return ok(w, empty{})
 }

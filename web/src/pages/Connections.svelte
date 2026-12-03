@@ -1,14 +1,20 @@
 <script lang="ts">
-  import { api, message, toInput } from '../lib/api';
+  import { api, message } from '../lib/api';
+  import { poll } from '../lib/poll';
+  import { link } from '../lib/router.svelte';
   import { said, store } from '../lib/store.svelte';
-  import type { AppKind, Finding, Indexer } from '../lib/types';
+  import { hostOf, inDomains } from '../lib/trackers';
+  import type { AppKind, ArrProwlarr, Finding, ProwlarrStatus, Tracker } from '../lib/types';
+  import TrackerRow from '../silo/TrackerRow.svelte';
   import Btn from '../ui/Btn.svelte';
+  import Findings from '../ui/Findings.svelte';
   import Icon from '../ui/Icon.svelte';
   import Loading from '../ui/Loading.svelte';
   import Notice from '../ui/Notice.svelte';
   import Pick from '../ui/Pick.svelte';
-  import Pill from '../ui/Pill.svelte';
   import Text from '../ui/Text.svelte';
+  import ManualProwlarr from './ManualProwlarr.svelte';
+  import ProwlarrCard from './ProwlarrCard.svelte';
 
   interface Row {
     id: string | number;
@@ -24,12 +30,14 @@
 
   let loaded = $state(false);
   let error = $state('');
-  let prow = $state({ url: '', key: '', has_key: false });
+  let prow = $state<ArrProwlarr & { key: string; saved: string }>({ url: '', key: '', has_key: false, auto: false, can_auto: false, saved: '' });
   let apps = $state<Row[]>([]);
 
-  let indexers = $state.raw<Indexer[] | null>(null);
-  let indexError = $state('');
-  // indexer id -> silo slug
+  let status = $state.raw<ProwlarrStatus | null>(null);
+
+  let trackers = $state.raw<Tracker[] | null>(null);
+  let trackerError = $state('');
+  // tracker id -> the silo picked here
   let owner = $state<Record<number, string>>({});
 
   let findings = $state.raw<Finding[] | null>(null);
@@ -38,7 +46,7 @@
   async function load() {
     try {
       const a = await api.arr();
-      prow = { url: a.prowlarr.url, key: '', has_key: a.prowlarr.has_key };
+      prow = { ...a.prowlarr, key: '', saved: a.prowlarr.url };
       apps = a.apps.map((x) => ({ id: x.id, kind: x.kind, name: x.name, url: x.url, key: '', has_key: x.has_key }));
       loaded = true;
       error = '';
@@ -46,24 +54,39 @@
       error = message(x);
       return;
     }
-    if (prow.url && prow.has_key) await loadIndexers();
+    if (canAsk) await loadTrackers();
   }
-  async function loadIndexers() {
-    indexError = '';
+  const canAsk = $derived(prow.auto || (!!prow.url && prow.has_key));
+
+  async function loadTrackers() {
+    trackerError = '';
     try {
       if (!store.overview) await store.refresh();
-      indexers = await api.indexers();
-      const o: Record<number, string> = {};
-      for (const i of indexers) o[i.id] = store.overview?.silos.find((e) => e.silo.indexers.includes(i.id))?.silo.slug ?? '';
-      owner = o;
+      trackers = await api.trackers();
+      owner = Object.fromEntries(trackers.map((t) => [t.id, savedOwner(t.id)]));
     } catch (x) {
-      indexError = message(x);
+      trackerError = message(x);
     }
   }
+  const savedOwner = (id: number) => store.overview?.silos.find((e) => e.silo.indexers.includes(id))?.silo.slug ?? '';
+
+  async function loadStatus() {
+    try {
+      status = await api.prowlarr();
+    } catch (x) {
+      status = { auto: true, ready: false, problem: message(x), page_user: '', page_pass: '', own_login: false };
+    }
+    // It just became ready: ask again.
+    if (status.ready && prow.auto && trackerError) await loadTrackers();
+  }
+  $effect(() => {
+    if (prow.auto) return poll(loadStatus, 10_000);
+  });
+
   load();
 
   const badUrl = (u: string) => (u && !/^https?:\/\/[^\s/]+/.test(u) ? 'It should look like http://prowlarr:9696.' : '');
-  const wrong = $derived(!!badUrl(prow.url) || apps.some((a) => !a.url || badUrl(a.url)));
+  const wrong = $derived((!prow.auto && !!badUrl(prow.url)) || apps.some((a) => !a.url || badUrl(a.url)));
 
   function add() {
     const kind = (['sonarr', 'radarr', 'lidarr'] as AppKind[]).find((k) => !apps.some((a) => a.kind === k)) ?? 'sonarr';
@@ -72,7 +95,8 @@
 
   async function save() {
     await api.saveArr({
-      prowlarr: { url: prow.url.trim(), key: prow.key.trim() },
+      // Left out = stays as it is.
+      ...(prow.auto ? {} : { prowlarr: { url: prow.url.trim(), key: prow.key.trim() } }),
       // A new app has no id yet: the server picks one.
       apps: apps.map(({ id, kind, name, url, key }) => ({ ...(id === '' ? {} : { id }), kind, name: name.trim() || TITLE[kind], url: url.trim(), key: key.trim() })),
     });
@@ -80,37 +104,43 @@
     await load();
   }
 
-  const moved = $derived(
-    (indexers ?? []).some((i) => (owner[i.id] ?? '') !== (store.overview?.silos.find((e) => e.silo.indexers.includes(i.id))?.silo.slug ?? '')),
-  );
+  const moved = $derived((trackers ?? []).some((t) => (owner[t.id] ?? '') !== savedOwner(t.id)));
   async function saveOwners() {
-    const known = new Set((indexers ?? []).map((i) => i.id));
+    // TIM adds and removes trackers by itself, so start from the newest lists.
+    await store.refresh();
+    const known = new Set((trackers ?? []).map((t) => t.id));
     const todo = (store.overview?.silos ?? [])
       .map(({ silo }) => {
-        const mine = (indexers ?? []).filter((i) => owner[i.id] === silo.slug).map((i) => i.id);
+        const mine = (trackers ?? []).filter((t) => owner[t.id] === silo.slug).map((t) => t.id);
         // Keep ids Prowlarr does not show right now.
         const next = [...silo.indexers.filter((id) => !known.has(id)), ...mine].sort((a, b) => a - b);
         return { silo, next };
       })
       .filter(({ silo, next }) => JSON.stringify(next) !== JSON.stringify([...silo.indexers].sort((a, b) => a - b)));
-    // Take away first, so no indexer is ever in two silos at once.
+    // Take away first, so no tracker is ever in two silos at once.
     todo.sort((a, b) => a.next.length - a.silo.indexers.length - (b.next.length - b.silo.indexers.length));
     for (const { silo, next } of todo) {
       const gone = silo.indexers.filter((id) => next.includes(id));
-      if (gone.length !== silo.indexers.length) store.put(await api.updateSilo(silo.slug, { ...toInput(silo), indexers: gone }));
+      if (gone.length !== silo.indexers.length) store.put(await api.updateSilo(silo.slug, { indexers: gone }));
     }
     for (const { silo, next } of todo) {
       const now = store.entry(silo.slug)?.silo ?? silo;
-      if (JSON.stringify(now.indexers) !== JSON.stringify(next)) store.put(await api.updateSilo(silo.slug, { ...toInput(now), indexers: next }));
+      if (JSON.stringify(now.indexers) !== JSON.stringify(next)) store.put(await api.updateSilo(silo.slug, { indexers: next }));
     }
     said('Saved. Press “Apply settings” to use it.');
+    await loadTrackers();
   }
 
   /** Is the tracker's host one of the silo's names? */
-  function fits(i: Indexer, slug: string): boolean {
-    const domains = store.entry(slug)?.silo.domains ?? [];
-    return !i.host || domains.some((x) => i.host === x || i.host.endsWith('.' + x));
+  function fits(t: Tracker, slug: string): boolean {
+    const host = hostOf(t.url);
+    return !host || inDomains(host, store.entry(slug)?.silo.domains ?? []);
   }
+  function put(id: number, t: Tracker | null) {
+    trackers = (trackers ?? []).flatMap((x) => (x.id !== id ? [x] : t ? [t] : []));
+  }
+  /** Silos with nothing to search yet. */
+  const without = $derived((store.overview?.silos ?? []).filter((e) => !(trackers ?? []).some((t) => owner[t.id] === e.silo.slug)));
 
   async function audit() {
     changes = null;
@@ -120,15 +150,8 @@
     const r = await api.sync();
     changes = r.changes;
     findings = r.findings;
-    await loadIndexers();
+    await loadTrackers();
   }
-
-  const LEVEL: Record<string, [string, string, string]> = {
-    alarm: ['bad', 'alert', 'Danger'], error: ['bad', 'alert', 'Danger'], bad: ['bad', 'alert', 'Danger'],
-    warn: ['warn', 'alert', 'Warning'], warning: ['warn', 'alert', 'Warning'],
-    ok: ['ok', 'check', 'Good'], info: ['info', 'info', 'Note'],
-  };
-  const level = (l: string) => LEVEL[l] ?? LEVEL.info;
 </script>
 
 <div class="stack loose">
@@ -140,18 +163,13 @@
   {#if !loaded}
     {#if !error}<Loading />{/if}
   {:else}
+    {#if prow.auto}<ProwlarrCard p={status} {badUrl} onchange={() => Promise.all([loadStatus(), loadTrackers()])} onother={load} />{/if}
     <section class="card stack loose">
       <div>
         <h2>Apps</h2>
         <p class="soft">You find an app’s API key (its own password) under Settings, General.</p>
       </div>
-      <fieldset class="app">
-        <legend>Prowlarr</legend>
-        <div class="two">
-          <Text label="Address" mono bind:value={prow.url} placeholder="http://prowlarr:9696" error={badUrl(prow.url)} />
-          <Text label="API key" secret mono bind:value={prow.key} saved={prow.has_key} />
-        </div>
-      </fieldset>
+      {#if !prow.auto}<ManualProwlarr bind:prow {badUrl} />{/if}
       {#each apps as a, i (a)}
         <fieldset class="app">
           <legend>{a.name || TITLE[a.kind]}</legend>
@@ -172,26 +190,32 @@
 
     <section class="card stack">
       <div>
-        <h2>Which search belongs to which silo?</h2>
+        <h2>Trackers</h2>
         <p class="soft">These are the trackers (“indexers”) inside Prowlarr. Each is searched only through its own silo.</p>
       </div>
-      {#if indexError}<Notice tone="warn">{indexError}</Notice>
-      {:else if !prow.url || !prow.has_key}<p class="soft">Fill in Prowlarr above first.</p>
-      {:else if !indexers}<Loading text="Asking Prowlarr…" />
-      {:else if !indexers.length}<p class="soft">Prowlarr has no trackers yet. Add them in Prowlarr.</p>
+      {#if trackerError}
+        <Notice tone="warn">{trackerError}</Notice>
+        <div><Btn small icon="refresh" onclick={loadTrackers}>Try again</Btn></div>
+      {:else if !canAsk}<p class="soft">Fill in Prowlarr above first.</p>
+      {:else if !trackers}<Loading text="Asking Prowlarr…" />
       {:else}
-        <ul class="own">
-          {#each indexers as i (i.id)}
-            <li>
-              <div class="grow"><b>{i.name}</b> {#if !i.enabled}<span class="soft">(off in Prowlarr)</span>{/if}<br /><span class="soft small mono break">{i.host}</span></div>
-              <div class="sel">
-                <Pick label="Silo for {i.name}" hideLabel bind:value={() => owner[i.id] ?? '', (v) => (owner[i.id] = v)} options={[['', 'No silo: never searched'], ...(store.overview?.silos ?? []).map((e): [string, string] => [e.silo.slug, e.silo.name])]} />
-                {#if owner[i.id] && !fits(i, owner[i.id])}<span class="warn t-warn"><Icon name="alert" size={15} />Not a website of this silo</span>{/if}
-              </div>
-            </li>
-          {/each}
-        </ul>
-        <div><Btn kind="primary" disabled={!moved} onclick={saveOwners}>Save choices</Btn></div>
+        {#if trackers.length}
+          <ul>
+            {#each trackers as t (t.id)}
+              {@const saved = savedOwner(t.id) || t.slug}
+              <TrackerRow {t} e={saved ? store.entry(saved) : undefined} onchange={(n) => put(t.id, n)}>
+                <div class="sel">
+                  <Pick label="Silo for {t.name}" hideLabel bind:value={() => owner[t.id] ?? '', (v) => (owner[t.id] = v)} options={[['', 'No silo: never searched'], ...(store.overview?.silos ?? []).map((e): [string, string] => [e.silo.slug, e.silo.name])]} />
+                  {#if owner[t.id] && !fits(t, owner[t.id])}<span class="warn t-warn"><Icon name="alert" size={15} />Not a website of this silo</span>{/if}
+                </div>
+              </TrackerRow>
+            {/each}
+          </ul>
+          <div><Btn kind="primary" disabled={!moved} onclick={saveOwners}>Save choices</Btn></div>
+        {:else}<p class="soft">Prowlarr has no trackers yet.</p>{/if}
+        {#if without.length}
+          <p>Add a tracker for: {#each without as e, i (e.silo.slug)}{i ? ', ' : ''}<a href={link('silo', e.silo.slug, 'tracker')}>{e.silo.name}</a>{/each}</p>
+        {/if}
       {/if}
     </section>
 
@@ -213,15 +237,7 @@
         {#if findings}
           {#if !findings.length}{#if !changes}<Notice tone="ok" title="All good">No problems found.</Notice>{/if}
           {:else}
-            <ul class="find">
-              {#each findings as f, i (i)}
-                {@const l = level(f.level)}
-                <li>
-                  <Pill tone={l[0]} icon={l[1]} text={l[2]} />
-                  <div class="grow">{#if f.where}<b>{f.where}: </b>{/if}{f.text}{#if f.fix}<br /><span class="soft small">“Apply settings” fixes this.</span>{/if}</div>
-                </li>
-              {/each}
-            </ul>
+            <Findings {findings} />
           {/if}
         {/if}
       </div>
@@ -245,21 +261,6 @@
   legend {
     font-size: 1.0625rem;
   }
-  .own li {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem 1rem;
-    align-items: center;
-    padding: 0.6rem 0;
-    border-bottom: 1px solid var(--line);
-  }
-  .own .grow {
-    flex-basis: 12rem;
-  }
-  .own li:last-child,
-  .find li:last-child {
-    border-bottom: 0;
-  }
   .sel {
     flex: 0 1 17rem;
     min-width: 12rem;
@@ -273,13 +274,6 @@
     font-weight: 600;
     color: var(--fg);
   }
-  .find li {
-    display: flex;
-    gap: 0.75rem;
-    align-items: flex-start;
-    padding: 0.6rem 0;
-    border-bottom: 1px solid var(--line);
-  }
   .dots {
     list-style: disc;
     padding-left: 1.1rem;
@@ -287,10 +281,6 @@
   @media (max-width: 640px) {
     .sel {
       flex: 1 1 100%;
-    }
-    .find li {
-      flex-direction: column;
-      gap: 0.35rem;
     }
   }
 </style>

@@ -17,6 +17,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"tim/internal/arr"
 	"tim/internal/core"
 	"tim/internal/helper"
 )
@@ -209,6 +210,12 @@ type fakeManager struct {
 	store  core.Store
 }
 
+func (f *fakeManager) phase(slug string, p core.Phase) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.states[slug] = core.State{Phase: p}
+}
+
 func (f *fakeManager) call(what string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -264,13 +271,15 @@ func (f *fakeManager) Logs(_ context.Context, s, part string) (string, error) {
 }
 
 type fakeTorrents struct {
-	list  []core.Torrent
-	err   error
-	calls []string
-	added []byte
+	list   []core.Torrent
+	err    error
+	calls  []string
+	added  []byte
+	listed int
 }
 
 func (f *fakeTorrents) List(context.Context, *core.Silo) ([]core.Torrent, error) {
+	f.listed++
 	return slices.Clone(f.list), f.err
 }
 func (f *fakeTorrents) Add(_ context.Context, _ *core.Silo, b []byte, cat string) error {
@@ -295,19 +304,134 @@ func (f *fakeTorrents) Delete(_ context.Context, _ *core.Silo, h string, files b
 	return f.do(fmt.Sprintf("delete files=%v", files), h)
 }
 
+// fakeArr is a pretend Prowlarr. It notes every call that changes something.
 type fakeArr struct {
-	set ArrSettings
-	err error
+	mu    sync.Mutex
+	set   ArrSettings
+	err   error // every call fails
+	calls []string
+
+	defs     []arr.Definition
+	fields   []arr.Field
+	trackers []arr.Tracker
+
+	setupErr, syncErr, enableErr, testErr, removeErr, addErr error
+
+	state   arr.SetupState
+	changes []string
+	wants   []arr.Login
+	done    []bool
+	added   []arr.NewTracker
+	entered func() // runs inside EnableTracker
+	keep    bool   // RemoveTracker leaves it in Prowlarr
+	crash   bool   // Setup and Trackers crash
+	more    string // added to the name of an indexer
 }
 
-func (f *fakeArr) Load(context.Context) (ArrSettings, error)   { return f.set, nil }
-func (f *fakeArr) Save(_ context.Context, s ArrSettings) error { f.set = s; return nil }
+func (f *fakeArr) note(what string, a ...any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, fmt.Sprintf(what, a...))
+}
+
+func (f *fakeArr) log() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return strings.Join(f.calls, ", ")
+}
+
+func (f *fakeArr) Load(context.Context) (ArrSettings, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.set, nil
+}
+func (f *fakeArr) Save(_ context.Context, s ArrSettings) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.set = s
+	return nil
+}
 func (f *fakeArr) Indexers(context.Context) ([]Indexer, error) {
-	return []Indexer{{ID: 1, Name: "x", Host: "a.example.org"}}, f.err
+	return []Indexer{{ID: 1, Name: "x" + f.more, Host: "a.example.org"}}, f.err
 }
 func (f *fakeArr) Audit(context.Context) ([]Finding, error) { return nil, f.err }
 func (f *fakeArr) Sync(context.Context) ([]string, []Finding, error) {
-	return []string{"one"}, nil, f.err
+	f.note("sync")
+	return []string{"one"}, []Finding{{Level: "info", Where: "here", Text: "fine"}}, errors.Join(f.err, f.syncErr)
+}
+func (f *fakeArr) Setup(_ context.Context, want arr.Login, done bool) ([]string, arr.SetupState, error) {
+	f.note("setup")
+	if f.crash {
+		panic("an odd answer")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.wants, f.done = append(f.wants, want), append(f.done, done)
+	return slices.Clone(f.changes), f.state, errors.Join(f.err, f.setupErr)
+}
+func (f *fakeArr) Definitions(context.Context) ([]arr.Definition, error) {
+	return slices.Clone(f.defs), f.err
+}
+func (f *fakeArr) DefinitionFields(_ context.Context, id string) (arr.Definition, []arr.Field, error) {
+	return f.defs[0], slices.Clone(f.fields), f.err
+}
+func (f *fakeArr) Trackers(context.Context) ([]arr.Tracker, error) {
+	if f.crash {
+		panic("an odd answer")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.trackers), f.err
+}
+func (f *fakeArr) AddTracker(_ context.Context, slug string, in arr.NewTracker, save func(arr.Tracker) error) (arr.Tracker, error) {
+	f.note("add %s", slug)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := errors.Join(f.err, f.addErr); err != nil {
+		return arr.Tracker{}, err
+	}
+	f.added = append(f.added, in)
+	t := arr.Tracker{ID: 70 + len(f.added), Name: in.Name, Slug: slug, Definition: in.Definition, URL: in.URL}
+	f.mu.Unlock() // saving asks for the key
+	err := save(t)
+	f.mu.Lock()
+	if err != nil {
+		return arr.Tracker{}, err
+	}
+	f.trackers = append(f.trackers, t)
+	return t, nil
+}
+func (f *fakeArr) EnableTracker(_ context.Context, slug string, id int, on bool) (arr.Tracker, error) {
+	f.note("enable %s %d %v", slug, id, on)
+	if f.entered != nil {
+		f.entered()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := errors.Join(f.err, f.enableErr); err != nil {
+		return arr.Tracker{}, err
+	}
+	for i := range f.trackers {
+		if f.trackers[i].ID == id {
+			f.trackers[i].Enabled = on
+			return f.trackers[i], nil
+		}
+	}
+	return arr.Tracker{}, &arr.UserError{Text: "Prowlarr does not have this tracker"}
+}
+func (f *fakeArr) TestTracker(_ context.Context, slug string, id int) error {
+	f.note("test %s %d", slug, id)
+	return errors.Join(f.err, f.testErr)
+}
+func (f *fakeArr) RemoveTracker(_ context.Context, slug string, id int) (bool, error) {
+	f.note("remove %s %d", slug, id)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := errors.Join(f.err, f.removeErr); err != nil || f.keep {
+		return false, err
+	}
+	f.trackers = slices.DeleteFunc(f.trackers, func(t arr.Tracker) bool { return t.ID == id })
+	return true, nil
 }
 
 type fakeCross struct{ err error }

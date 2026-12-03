@@ -4,6 +4,7 @@
   import { store } from '../lib/store.svelte';
   import { poll } from '../lib/poll';
   import { wizard } from '../lib/wizard.svelte';
+  import AddTracker from '../silo/AddTracker.svelte';
   import PlugTest from '../silo/PlugTest.svelte';
   import Btn from '../ui/Btn.svelte';
   import CheckList from '../ui/CheckList.svelte';
@@ -18,6 +19,9 @@
   // Faster than usual while the person is watching.
   $effect(() => poll(store.refresh, 1500));
   $effect(() => () => wizard.reset());
+
+  let adding = $state(false);
+  let added = $state(false);
 
   type S = 'done' | 'now' | 'wait' | 'bad';
   const steps = $derived.by((): [string, S][] => {
@@ -87,9 +91,23 @@
         <ol class="next">
           <li>Already have this account? Tell the tracker’s staff that your address changes.</li>
           <li><a href={link('silo', slug, 'browser')}>Open the silo’s browser</a> and log in to the tracker.</li>
-          <li><a href={link('connections')}>Link its searches</a> to Prowlarr, Sonarr, Radarr and Lidarr.</li>
+          <li>Add the tracker to Prowlarr, below. Then <a href={link('connections')}>link Sonarr, Radarr and Lidarr</a>.</li>
         </ol>
         <div><a class="btn" href={link('silo', slug)}>Go to the silo</a></div>
+      </section>
+    {/if}
+
+    <!-- A short check must not throw away what is being typed. -->
+    {#if phase === 'running' || adding}
+      <section class="card stack" class:loose={adding}>
+        {#if adding}
+          <AddTracker {e} onadded={() => { added = true; return store.refresh(); }} onclose={() => (adding = false)} />
+        {:else}
+          <h2>Add this tracker to Prowlarr</h2>
+          <p>Then Sonarr, Radarr and Lidarr can search it, always through this silo. You need your login for the tracker, or its API key.</p>
+          {#if added || e.silo.indexers.length}<Notice tone="ok"><span>This silo has a tracker in Prowlarr. <a href={link('silo', slug, 'tracker')}>See it</a></span></Notice>{/if}
+          <div><Btn icon="plus" onclick={() => (adding = true)}>{added || e.silo.indexers.length ? 'Add another tracker' : 'Add this tracker to Prowlarr'}</Btn></div>
+        {/if}
       </section>
     {/if}
   </div>

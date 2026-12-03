@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { api, toInput } from '../lib/api';
+  import { api } from '../lib/api';
   import { date, duration, ago } from '../lib/format';
   import { said, store } from '../lib/store.svelte';
   import RulesForm from '../forms/RulesForm.svelte';
@@ -14,7 +14,7 @@
   const r = $derived(e.silo.rules);
 
   async function save(rules: Rules, text: string) {
-    store.put(await api.updateSilo(e.silo.slug, { ...toInput(e.silo), rules }));
+    store.put(await api.updateSilo(e.silo.slug, { rules }));
     edit = false;
     said(text);
   }

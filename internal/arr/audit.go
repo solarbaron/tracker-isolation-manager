@@ -1,6 +1,7 @@
 package arr
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -31,9 +32,17 @@ type Config struct {
 	MuxPort     int    // 0 means 8422
 	GeneralPass string // password of the mux user "general"
 	HTTP        *http.Client
+	// ProwlarrHTTP is for Prowlarr alone. nil means HTTP.
+	ProwlarrHTTP *http.Client
+	// DefinitionsDone: Prowlarr has every definition on its disk. See AddTracker.
+	DefinitionsDone bool
 }
 
 const generalUser = "general"
+
+func (c Config) prowlarr() *Prowlarr {
+	return NewProwlarr(c.Prowlarr.URL, c.Prowlarr.Key, cmp.Or(c.ProwlarrHTTP, c.HTTP))
+}
 
 func (c Config) defaults() Config {
 	if c.Host == "" {
@@ -54,7 +63,10 @@ func where(app, n string) string { return app + " / " + n }
 func isTIM(name string) bool     { return strings.HasPrefix(strings.ToUpper(name), "TIM ") }
 func sameName(a, b string) bool  { return strings.EqualFold(a, b) }
 
-var errNoProwlarr = errors.New("add Prowlarr in the settings first")
+var (
+	errNoProwlarr    = errors.New("add Prowlarr in the settings first")
+	errNoGeneralPass = errors.New("the general proxy login has no password yet")
+)
 
 // work holds one run's view of the world.
 type work struct {
@@ -66,18 +78,32 @@ type work struct {
 	changes  []string
 }
 
+// maxLines is how much one run tells. A normal one tells a few dozen things.
+const maxLines = 500
+
 func (w *work) find(level, where, text string, fix bool) {
-	w.findings = append(w.findings, Finding{level, where, text, fix})
+	f := Finding{level, clip(where, maxText), clip(text, 2*maxText), fix}
+	switch n := len(w.findings); {
+	case n == maxLines:
+		f = Finding{"alarm", "TIM", "There is more than TIM can list. Put this right first, then check again.", false}
+	case n > maxLines:
+		return
+	}
+	w.findings = append(w.findings, f)
 }
 
-func (w *work) changed(f string, a ...any) { w.changes = append(w.changes, fmt.Sprintf(f, a...)) }
+func (w *work) changed(f string, a ...any) {
+	if len(w.changes) < maxLines {
+		w.changes = append(w.changes, clip(fmt.Sprintf(f, a...), 2*maxText))
+	}
+}
 
 func newWork(silos []core.Silo, cfg Config) (*work, error) {
 	cfg = cfg.defaults()
 	if cfg.Prowlarr.URL == "" {
 		return nil, errNoProwlarr
 	}
-	return &work{cfg: cfg, silos: silos, p: NewProwlarr(cfg.Prowlarr.URL, cfg.Prowlarr.Key, cfg.HTTP)}, nil
+	return &work{cfg: cfg, silos: silos, p: cfg.prowlarr()}, nil
 }
 
 // Audit only reads.
@@ -195,7 +221,7 @@ func (w *work) unsafe(ix obj) string {
 		}
 		for _, t := range p.ints("tags") {
 			if slices.Contains(tags, t) {
-				return fmt.Sprintf("The proxy %q shares a tag with it, so Prowlarr may pick that one", p.str("name"))
+				return fmt.Sprintf("The proxy %q shares a tag with it, so Prowlarr may pick that one", short(p.str("name")))
 			}
 		}
 	}
@@ -234,37 +260,51 @@ func (w *work) hostWrong() string {
 
 func masked(s string) bool { return s != "" && strings.Trim(s, "*") == "" }
 
+const maxBypass = 4 << 10
+
 // bypass is the wanted list of addresses that skip the general proxy. Prowlarr
 // needs the apps on it unless it knows them by a plain name. Entries are
 // patterns, so one that merely resembles a tracker is left out.
 func (w *work) bypass() string {
+	var hosts []string
+	for i := range w.silos {
+		hosts = append(hosts, w.silos[i].Spec.Domains...)
+	}
+	for _, ix := range w.ps.indexers {
+		hosts = append(hosts, indexerHost(ix))
+	}
+	for i := range hosts {
+		hosts[i] = strings.ToLower(hosts[i])
+	}
 	risky := func(e string) bool {
 		e = strings.ToLower(e)
 		if strings.ContainsAny(e, `*?+()[]{}|\^$/`) || len(e) < 4 {
 			return true
 		}
-		var hosts []string
-		for i := range w.silos {
-			hosts = append(hosts, w.silos[i].Spec.Domains...)
-		}
-		for _, ix := range w.ps.indexers {
-			hosts = append(hosts, indexerHost(ix))
-		}
 		for _, h := range hosts {
-			if h != "" && (strings.Contains(strings.ToLower(h), e) || strings.Contains(e, strings.ToLower(h))) {
+			if h != "" && (strings.Contains(h, e) || strings.Contains(e, h)) {
 				return true
 			}
 		}
 		return false
 	}
 	var out []string
+	tried, left := map[string]bool{}, 2*maxBypass // a lying Prowlarr must not keep TIM busy
 	add := func(e string) {
-		if e = strings.TrimSpace(e); e != "" && !risky(e) && !slices.Contains(out, e) {
+		if e = strings.TrimSpace(e); e == "" || tried[e] || len(e) > left {
+			return
+		}
+		tried[e] = true
+		left -= len(e)
+		if !risky(e) {
 			out = append(out, e)
 		}
 	}
-	for _, e := range strings.Split(w.ps.host.str("proxyBypassFilter"), ",") {
-		add(e)
+	// A real list is short. One that is not is thrown away as a whole.
+	if l := w.ps.host.str("proxyBypassFilter"); len(l) <= maxBypass {
+		for _, e := range strings.Split(l, ",") {
+			add(e)
+		}
 	}
 	for _, a := range w.ps.apps {
 		if h := hostOf(a.fieldStr("baseUrl")); strings.Contains(h, ".") {
@@ -297,7 +337,7 @@ func (w *work) auditProwlarr() {
 		at, s := where(P, ix.str("name")), w.owner(ix.id())
 		if !ix.flag("enable") {
 			if s != nil {
-				w.find("info", at, "It is off. Turn it on in Prowlarr when you want to use it.", false)
+				w.find("info", at, "It is off. You can turn it on on the silo's page.", false)
 			}
 			continue
 		}

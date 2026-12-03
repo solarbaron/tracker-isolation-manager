@@ -120,7 +120,7 @@ export const validDomain = (d: string) =>
 
 export const splitDomains = (text: string) => [...new Set(text.split(/[\s,;]+/).map(cleanDomain).filter(Boolean))];
 
-const covers = (host: string, d: string) => host === d || host.endsWith('.' + d);
+export const covers = (host: string, d: string) => host === d || host.endsWith('.' + d);
 
 /** The first name both lists could reach, or null. Same rule as the server. */
 export function domainOverlap(a: string[], b: string[]): string | null {

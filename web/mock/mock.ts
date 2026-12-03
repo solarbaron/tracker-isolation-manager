@@ -2,12 +2,15 @@
 // part of the build. Everything in it is made up.
 //   TIM_MOCK=setup | login | 2fa   start at that screen (default: logged in)
 //   TIM_MOCK=empty                 no silos yet
+//   TIM_MOCK=manual                a Prowlarr that the person set up
+//   TIM_MOCK=noprowlarr            TIM's own Prowlarr does not work
 // Password "demo-password", 2FA code 123456.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
 
+// The same as pageCSP in internal/api/security.go.
 const CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'";
 
 const now = () => new Date().toISOString();
 const past = (days: number) => new Date(Date.now() - days * 86400_000).toISOString();
@@ -25,7 +28,7 @@ function silo(slug: string, name: string, domain: string, over: Any = {}): Any {
     name, enabled: true, arr_pass: '', proxy_pass: '', indexers: over.indexers ?? [], has_vpn: { WIREGUARD_PRIVATE_KEY: true, ...over.has_vpn }, has_proxy_url: !!over.has_proxy_url,
     rules: { vpn_allowed: 'yes', web_vpn_allowed: 'yes', cross_seed_allowed: 'yes', min_seed_hours: 72, min_ratio: 1, login_every_days: 90, last_login: past(12), proxy_expires: null, allowed_clients: 'qBittorrent 5.x', notes: '', ...over.rules },
     cross: { share: true, receive: false, link_type: 'hardlink', match: 'strict', delay_secs: 60, limit: 50, library: null, api_key: '', ...over.cross },
-    created_at: past(40), pinned_web_ip: over.pinned ?? '',
+    limits: over.limits ?? { down_kib: 0, up_kib: 0 }, created_at: past(40), pinned_web_ip: over.pinned ?? '',
   };
 }
 
@@ -66,6 +69,35 @@ function torrents(n: number): Any[] {
   });
 }
 
+// ---- kinds of trackers Prowlarr "knows" ----
+
+const field = (name: string, label: string, type: string, over: Any = {}) => ({ name, label, help: '', type, advanced: false, secret: type === 'password', value: null, options: null, ...over });
+
+const DEFS: Any[] = [
+  ...['A', 'B', 'C', 'D', 'E'].map((x) => ({
+    id: `tracker-${x.toLowerCase()}`, name: `Tracker ${x}`, privacy: 'private', language: 'en-GB', description: `Tracker ${x} is a made-up private tracker for films and series`,
+    urls: [`https://tracker-${x.toLowerCase()}.example/`, `https://tracker-${x.toLowerCase()}-mirror.example/`, `http://tracker-${x.toLowerCase()}.example/`],
+  })),
+  { id: 'tracker-a-api', name: 'Tracker A (API)', privacy: 'private', language: 'en-US', description: 'The same made-up tracker, with a key instead of a password', urls: ['https://api.tracker-a.example/'] },
+  { id: 'generic', name: 'Generic Torznab', privacy: 'semiPrivate', language: '', description: 'Any made-up tracker that speaks Torznab', urls: [] },
+  ...Array.from({ length: 60 }, (_, i) => ({ id: `demo-${i + 1}`, name: `Demo Tracker ${i + 1}`, privacy: i % 3 ? 'private' : 'semiPrivate', language: ['en-US', 'de-DE', 'fr-FR'][i % 3], description: 'Made up', urls: [`https://demo-${i + 1}.example/`] })),
+];
+
+const FIELDS: Any[] = [
+  field('baseUrl', 'Base Url', 'select', { value: 'https://tracker-a.example/', options: [{ value: 'https://tracker-a.example/', name: 'https://tracker-a.example/' }] }),
+  field('username', 'Username', 'text'),
+  field('password', 'Password', 'password', { help: 'The password of your account' }),
+  field('cookie', 'Cookie', 'text', { secret: true, value: 'never-show-this', help: 'Use &quot;Copy as cURL&quot;. <a href="https://elsewhere.example/">More</a>' }),
+  field('2facode', '2FA code', 'text', { secret: true }),
+  field('freeleech', 'Search freeleech only', 'checkbox', { value: false, help: 'Shows freeleech torrents only' }),
+  field('sort', 'Sort requested from site', 'select', { value: 4, options: [{ value: 4, name: 'created' }, { value: 5, name: 'size' }, { value: 'seeders', name: 'seeders' }] }),
+  field('info_tip', 'About your account', 'info', { value: '<ol><li>Log in with this silo’s browser.</li><li>Turn on <b>RSS keys</b> in your profile.</li></ol>' }),
+  field('queryLimit', 'Query Limit', 'number', { advanced: true, help: 'The number of max queries as specified by the respective unit that Prowlarr will allow to the site' }),
+  field('seedRatio', 'Seed Ratio', 'number', { advanced: true, value: 1.5 }),
+  field('preferMagnet', 'Prefer Magnet URL', 'checkbox', { advanced: true, value: true }),
+  field('odd', 'Something new', 'tagSelect', { value: [1] }),
+];
+
 export function mockApi(): Plugin {
   const mode = process.env.TIM_MOCK ?? '';
   let setUp = mode !== 'setup';
@@ -75,7 +107,7 @@ export function mockApi(): Plugin {
   const silos = new Map<string, { silo: Any; state: Any; torrents: Any[] }>();
   if (mode !== 'empty') {
     silos.set('tracker-a', {
-      silo: silo('tracker-a', 'Tracker A', 'tracker-a.example', { pinned: '203.0.113.21', indexers: [1], rules: { login_every_days: 30, last_login: past(26), notes: 'Films only.\nRead the upload rules first.' } }),
+      silo: silo('tracker-a', 'Tracker A', 'tracker-a.example', { limits: { down_kib: 9766, up_kib: 7813 }, pinned: '203.0.113.21', indexers: [1], rules: { login_every_days: 30, last_login: past(26), notes: 'Films only.\nRead the upload rules first.' } }),
       state: state('tracker-a', { phase: 'running', parts: allOn(), torrent_ip: '203.0.113.21', web_ip: '203.0.113.21', port: 51413, checks: checks(), plug_test: plug(), torrents: 232, down_speed: 8.1e6, up_speed: 5.3e6, ratio: 2.41 }),
       torrents: torrents(232),
     });
@@ -103,12 +135,20 @@ export function mockApi(): Plugin {
   }
 
   let settings: Any = { check_minutes: 5, min_free_gb: { video: 500, audio: 200 }, browser_idle_minutes: 30 };
-  let arr: Any = { prowlarr: { url: 'http://prowlarr:9696', has_key: true }, apps: [{ id: 1, kind: 'sonarr', name: 'Sonarr', url: 'http://sonarr:8989', has_key: true }] };
-  const indexers = [
-    { id: 1, name: 'Tracker A', enabled: true, host: 'tracker-a.example' },
-    { id: 2, name: 'Tracker B (API)', enabled: true, host: 'tracker-b.example' },
-    { id: 3, name: 'Tracker C', enabled: false, host: 'tracker-c.example' },
+  const AUTO = 'http://prowlarr:9696';
+  const works = mode !== 'noprowlarr';
+  const can_auto = mode !== 'oldcompose';
+  const isAuto = (url: string) => can_auto && (!url || url === AUTO);
+  let arr: Any = { prowlarr: { url: mode === 'manual' ? 'http://my-prowlarr:9696' : AUTO, has_key: works, auto: mode !== 'manual' && can_auto, can_auto }, apps: [{ id: 1, kind: 'sonarr', name: 'Sonarr', url: 'http://sonarr:8989', has_key: true }] };
+  let setupNeeded = true;
+  let trackers: Any[] = [
+    { id: 1, name: 'Tracker A', definition: 'tracker-a', url: 'https://tracker-a.example/', enabled: true, problem: '' },
+    { id: 2, name: 'Tracker B (API)', definition: 'tracker-b', url: 'https://tracker-b.example/', enabled: true, problem: '' },
+    { id: 3, name: 'Tracker C', definition: 'tracker-c', url: 'https://tracker-c.example/', enabled: false, problem: 'It belongs to no silo, so it must stay off.' },
   ];
+  let nextTracker = 4;
+  const ownerOf = (id: number) => [...silos.values()].find((e) => e.silo.indexers.includes(id))?.silo.spec.slug ?? '';
+  const seen = (t: Any) => ({ ...t, slug: ownerOf(t.id), problem: ownerOf(t.id) ? t.problem.replace(/^It belongs to no silo.*/, '') : t.problem });
   const lines: [number, string, string, string][] = [
     [0.01, 'tracker-c', 'alarm', 'The website address changed. Torrents were stopped.'], [0.02, 'tracker-a', 'info', 'The open port changed to 51413.'], [0.2, 'tracker-b', 'warn', 'A torrent was refused: it belongs to another tracker.'],
     [1.1, '', 'info', 'TIM started.'], [1.2, 'tracker-a', 'info', 'All safety checks passed. Torrents are on.'], [3, 'tracker-a', 'info', 'Plug test passed.'],
@@ -132,6 +172,7 @@ export function mockApi(): Plugin {
       if (e.state.phase !== 'checking') return;
       e.silo.pinned_web_ip ||= e.state.web_ip;
       Object.assign(e.state, { phase: 'running', checks: checks(), parts: allOn(), port: 40022 });
+      for (const t of trackers) if (t.waiting && ownerOf(t.id) === slug) Object.assign(t, { enabled: true, waiting: false });
       log(slug, 'info', 'All safety checks passed. Torrents are on.');
     });
   }
@@ -156,7 +197,46 @@ export function mockApi(): Plugin {
     }
     for (const k of Object.keys(old?.has_vpn ?? {})) if (!(k in (b.vpn ?? {})) && old.has_vpn[k]) has[k] = true;
     Object.assign(s.spec, { domains: b.domains, vpn, web: { kind: b.web.kind, via_vpn: b.web.via_vpn }, timezone: b.timezone, lang: b.lang, storage: b.storage });
-    return { ...s, has_vpn: has, has_proxy_url: b.web.kind === 'proxy' && (!!b.web.proxy_url || !!old?.has_proxy_url), rules: b.rules, indexers: b.indexers, cross: old?.cross ?? s.cross, pinned_web_ip: old?.pinned_web_ip ?? '' };
+    return { ...s, limits: b.limits ?? old?.limits ?? s.limits, has_vpn: has, has_proxy_url: b.web.kind === 'proxy' && (!!b.web.proxy_url || !!old?.has_proxy_url), rules: b.rules, indexers: b.indexers, cross: old?.cross ?? s.cross, pinned_web_ip: old?.pinned_web_ip ?? '' };
+  }
+
+  /** The same rule as the server: what is left out stays. */
+  function update(old: Any, b: Any): Any {
+    const l = b.limits;
+    if (l && !(l.down_kib >= 0 && l.up_kib >= 0 && l.down_kib <= 12e6 && l.up_kib <= 12e6)) throw new Fail(400, 'The speed limit is not valid.');
+    const { spec: p } = old;
+    const all = { name: old.name, domains: p.domains, vpn: p.vpn, web: p.web, timezone: p.timezone, lang: p.lang, storage: p.storage, rules: old.rules, indexers: old.indexers, ...b };
+    return { ...fromInput(p.slug, all, old), enabled: old.enabled };
+  }
+
+  async function trackerCall(e: Any, slug: string, method: string, id: string, action: string, b: Any): Promise<Any> {
+    if (!works) throw new Fail(502, 'Prowlarr: it can’t be reached.');
+    const running = e.state.phase === 'running';
+    if (!id) {
+      const d = DEFS.find((x) => x.id === b.definition);
+      if (!d) throw new Fail(400, 'Prowlarr does not know this tracker.');
+      const u = new URL(b.url);
+      if (u.protocol !== 'https:' || !e.silo.spec.domains.some((x: string) => u.hostname === x || u.hostname.endsWith('.' + x))) throw new Fail(400, 'The address does not belong to this silo.');
+      if (d.urls.length && !d.urls.includes(b.url)) throw new Fail(400, 'Choose one of the addresses that Prowlarr knows for this tracker.');
+      if (trackers.some((t) => t.name.toLowerCase() === b.name.toLowerCase())) throw new Fail(409, 'Prowlarr already has a tracker with this name.');
+      await new Promise((r) => setTimeout(r, 800));
+      const t = { id: nextTracker++, name: b.name, definition: d.id, url: b.url, enabled: running, problem: '', waiting: !running };
+      trackers.push(t);
+      e.silo.indexers = [...e.silo.indexers, t.id];
+      return { tracker: seen(t), findings: [{ level: 'info', where: 'Sonarr', text: `${b.name} is tied to its own torrent client.`, fix: false }], enabled: running, note: running ? '' : 'It is turned on when the silo runs.' };
+    }
+    const t = trackers.find((x) => x.id === Number(id));
+    if (!t || ownerOf(t.id) !== slug) throw new Fail(404, 'This silo has no such tracker.');
+    if (method === 'DELETE') {
+      trackers = trackers.filter((x) => x !== t);
+      e.silo.indexers = e.silo.indexers.filter((x: number) => x !== t.id);
+      return {};
+    }
+    if (action !== 'disable' && !running) throw new Fail(409, 'Start the silo first.');
+    await new Promise((r) => setTimeout(r, 500));
+    if (action === 'test' && !t.enabled) throw new Fail(502, 'Prowlarr: the tracker did not accept the login.');
+    if (action !== 'test') Object.assign(t, { enabled: action === 'enable', waiting: false });
+    return { tracker: seen(t) };
   }
 
   class Fail extends Error {
@@ -215,7 +295,7 @@ export function mockApi(): Plugin {
     if (M('GET', 'events')) return { events: events.filter((e) => !q.get('slug') || e.slug === q.get('slug')).slice(0, Number(q.get('limit')) || 100) };
     if (a === 'settings') return method === 'PUT' ? (settings = body) : settings;
     if (a === 'arr') {
-      if (b === 'indexers') return { indexers };
+      if (b === 'indexers') return { indexers: trackers.map((t) => ({ id: t.id, name: t.name, enabled: t.enabled, host: new URL(t.url).hostname })) };
       const findings = [
         { level: 'alarm', where: 'Prowlarr', text: 'Tracker C has no proxy. It would not be searched through its silo.', fix: true },
         { level: 'warn', where: 'Sonarr', text: 'Tracker B is not tied to its own torrent client.', fix: true },
@@ -224,10 +304,31 @@ export function mockApi(): Plugin {
       if (b === 'audit') return { findings };
       if (b === 'sync') return { changes: ['Prowlarr: Tracker C now uses its silo’s proxy', 'Sonarr: Tracker B now uses its own torrent client'], findings: findings.slice(2) };
       if (method === 'PUT') {
-        arr = { prowlarr: { url: body.prowlarr.url, has_key: !!body.prowlarr.key || arr.prowlarr.has_key }, apps: body.apps.map((x: Any, i: number) => ({ id: x.id ?? 100 + i, kind: x.kind, name: x.name, url: x.url, has_key: !!x.key || arr.apps.some((o: Any) => o.id === x.id && o.has_key) })) };
+        const p = body.prowlarr;
+        const prowlarr = !p ? arr.prowlarr : isAuto(p.url) ? { url: AUTO, has_key: works, auto: true, can_auto } : { url: p.url, has_key: !!p.url && (!!p.key || arr.prowlarr.has_key), auto: false, can_auto };
+        arr = { prowlarr, apps: !body.apps ? arr.apps : body.apps.map((x: Any, i: number) => ({ id: x.id ?? 100 + i, kind: x.kind, name: x.name, url: x.url, has_key: !!x.key || arr.apps.some((o: Any) => o.id === x.id && o.has_key) })) };
         return {};
       }
       return arr;
+    }
+    if (a === 'prowlarr') {
+      const problem = works ? '' : 'TIM can’t read Prowlarr’s key file. Is Prowlarr running?';
+      if (b === 'setup') {
+        await new Promise((r) => setTimeout(r, 900));
+        const changes = works && setupNeeded ? ['Prowlarr: the general proxy was set', 'Prowlarr: sending usage data was turned off'] : [];
+        setupNeeded = false;
+        return { changes, problem };
+      }
+      const auto = arr.prowlarr.auto;
+      return { auto, ready: auto && works, problem: auto ? problem : '', page_user: auto && works ? 'tim' : '', page_pass: auto && works ? 'DemoPasswordForThePage01' : '', own_login: auto && works };
+    }
+    if (a === 'trackers') {
+      if (!works) throw new Fail(502, 'Prowlarr: it can’t be reached.');
+      if (!b) return { trackers: trackers.map(seen) };
+      if (!c) return { definitions: DEFS };
+      const definition = DEFS.find((d) => d.id === c);
+      if (!definition) throw new Fail(404, 'Prowlarr does not know this tracker.');
+      return { definition, fields: FIELDS };
     }
     if (a === 'cross' && !b) {
       return {
@@ -255,10 +356,11 @@ export function mockApi(): Plugin {
     if (!e) throw new Fail(404, 'There is no such silo.');
     if (!c) {
       if (method === 'DELETE') silos.delete(b);
-      if (method === 'PUT') e.silo = { ...fromInput(b, body, e.silo), enabled: e.silo.enabled };
+      if (method === 'PUT') e.silo = update(e.silo, body);
       return { silo: e.silo, state: e.state };
     }
     switch (c) {
+      case 'trackers': return trackerCall(e, b, method, d ?? '', f ?? '', body);
       case 'start': start(b); return { state: e.state };
       case 'stop': stop(b); return { state: e.state };
       case 'check': e.state.checks = e.state.checks.map((x: Any) => ({ ...x, at: now() })); return { state: e.state };

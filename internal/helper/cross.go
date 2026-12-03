@@ -336,7 +336,7 @@ func (h *Helper) crossStart(ctx context.Context, s *spec.Silo, c *CrossSetup) er
 	if _, err := h.ensure(ctx, crossName(s), m{
 		"Image": h.cfg.Images["crossseed"], "Cmd": cmd, "Env": []string{"HOME=/config", "NO_COLOR=1"},
 		"User": fmt.Sprintf("%d:%d", h.cfg.UID, h.cfg.GID), "Labels": labels(s),
-		"HostConfig": m{"NetworkMode": h.cfg.CoreNet, "Binds": append(binds, conf+":/config"), "RestartPolicy": m{"Name": "no"}, "LogConfig": logLimit,
+		"HostConfig": m{"NetworkMode": h.cfg.CoreNet, "DnsSearch": noSearch, "Binds": append(binds, conf+":/config"), "RestartPolicy": m{"Name": "no"}, "LogConfig": logLimit,
 			"ReadonlyRootfs": true, "Tmpfs": m{"/tmp": "size=64m,mode=1777"},
 			"CapDrop": []string{"ALL"}, "SecurityOpt": []string{"no-new-privileges"}, "Memory": 1 << 30, "PidsLimit": 200},
 	}); err != nil {

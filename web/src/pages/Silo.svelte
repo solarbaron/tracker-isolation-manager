@@ -14,6 +14,7 @@
   import Overview from '../silo/Overview.svelte';
   import RulesCard from '../silo/RulesCard.svelte';
   import Torrents from '../silo/Torrents.svelte';
+  import Trackers from '../silo/Trackers.svelte';
 
   let { slug, tab }: { slug: string; tab: string } = $props();
   const e = $derived(store.entry(slug));
@@ -22,6 +23,7 @@
     ['', 'Overview'],
     ['torrents', 'Torrents'],
     ['browser', 'Browser'],
+    ['tracker', 'Tracker'],
     ['rules', 'Rules'],
     ['settings', 'Settings'],
     ['connect', 'Connect'],
@@ -62,6 +64,7 @@
 
     {#if tab === 'torrents'}<Torrents {e} />
     {:else if tab === 'browser'}<Browser {e} />
+    {:else if tab === 'tracker'}<Trackers {e} />
     {:else if tab === 'rules'}<RulesCard {e} />
     {:else if tab === 'settings'}<Edit {e} />
     {:else if tab === 'connect'}<Connect {slug} />

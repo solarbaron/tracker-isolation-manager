@@ -193,9 +193,17 @@ Don't re-check everything. Reading all the data could take days.
 
 ### 10. Connect the search
 
-1. Add the tracker in TIM's Prowlarr. **Don't test or search yet.**
-2. In **Connections**, choose its silo, press **Save choices**, then **Apply settings**.
+Connections must say **Ready** first.
+
+1. On the silo's tab **Tracker**, press **Add tracker**. Pick it, fill in the form.
+   TIM ties it to this silo before it is turned on.
+2. Press **Test** there.
 3. Try one search and one download.
+
+**Is it in TIM's Prowlarr already?** Then don't add it twice. In **Connections**, choose
+its silo, press **Save choices**, then **Apply settings**.
+
+**Want a slow start?** Set a speed limit: the silo's settings → **Speed**.
 
 ## Part 3: after a week
 

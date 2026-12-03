@@ -26,6 +26,7 @@ type Silo struct {
 	Indexers  []int     `json:"indexers"` // Prowlarr indexer ids of this tracker
 	Rules     Rules     `json:"rules"`
 	Cross     Cross     `json:"cross"`
+	Limits    Limits    `json:"limits"`
 	CreatedAt time.Time `json:"created_at"`
 	// Pinned addresses. Once set, a different address locks the silo.
 	PinnedWebIP string `json:"pinned_web_ip"`
@@ -43,6 +44,15 @@ type Rules struct {
 	AllowedClients   string     `json:"allowed_clients"`
 	Notes            string     `json:"notes"`
 }
+
+// Limits are the torrent client's speed limits in KiB per second. 0 = none.
+type Limits struct {
+	Down int64 `json:"down_kib"`
+	Up   int64 `json:"up_kib"`
+}
+
+// MaxLimit is the highest limit qBittorrent can hold (about 17 Gbit/s).
+const MaxLimit = 2_097_151
 
 type Cross struct {
 	Share     bool                `json:"share"`     // other silos may use its finished files

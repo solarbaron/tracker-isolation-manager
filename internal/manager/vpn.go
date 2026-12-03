@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"tim/internal/gate"
+	"tim/internal/helper"
 	"tim/internal/spec"
 )
 
@@ -83,12 +84,22 @@ func (m *Manager) cutVPN(s *spec.Silo) {
 	m.ctl(ctx, s, http.MethodPut, "/v1/vpn/status", `{"status":"stopped"}`, nil)
 }
 
+// gateUp asks the helper first: the name of a gate that is not there would be
+// looked up in the home network. Without an answer it is simply tried.
+func (m *Manager) gateUp(ctx context.Context, s *spec.Silo) bool {
+	r, err := m.call(ctx, 15*time.Second, "status", helper.Request{Silo: *s})
+	return err != nil || r.Parts["gate"].State == "running"
+}
+
 // waitVPN waits for a running VPN. A VPN found stopped is switched on: a plug
 // test that was cut short may have left it off.
 func (m *Manager) waitVPN(ctx context.Context, s *spec.Silo) error {
 	end := time.Now().Add(m.o.VPNWait)
 	for {
-		st, err := m.vpnStatus(ctx, s)
+		st, err := "", errors.New("the gate is not running")
+		if m.gateUp(ctx, s) {
+			st, err = m.vpnStatus(ctx, s)
+		}
 		if err == nil && st == "running" {
 			return nil
 		}

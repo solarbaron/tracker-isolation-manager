@@ -5,14 +5,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,12 +64,15 @@ type fakeQbit struct {
 	body  string
 	code  int
 	ctype string
+
+	logins int
 }
 
 func (f *fakeQbit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if r.URL.Path == "/api/v2/auth/login" {
+		f.logins++
 		w.Header().Set("Set-Cookie", "QBT_SID_8080=UPSTREAMSID; path=/")
 		w.WriteHeader(204)
 		return
@@ -103,6 +109,7 @@ type lab struct {
 	url string
 	now time.Time
 	mu  sync.Mutex
+	off atomic.Bool // the silos are not running
 }
 
 func (l *lab) clock() time.Time { l.mu.Lock(); defer l.mu.Unlock(); return l.now }
@@ -127,7 +134,7 @@ func newLab(t *testing.T) *lab {
 			return "", "", ""
 		}
 		return up.URL, "quser", qbitPass
-	}, l.clock)
+	}, Options{Up: func(slug string) bool { return !l.off.Load() }}, l.clock)
 	s := httptest.NewServer(l.g)
 	t.Cleanup(s.Close)
 	l.url = s.URL
@@ -664,6 +671,51 @@ func TestShortName(t *testing.T) {
 	}
 }
 
+// The name of a gate that is not there would be looked up in the home network.
+func TestSiloThatIsNotRunning(t *testing.T) {
+	l := newLab(t)
+	l.off.Store(true)
+	get := func() resp { return l.do("GET", "/alpha/api/v2/app/version", "", l.cookie("alpha"), nil) } // the login works
+	for name, r := range map[string]resp{
+		"read":   get(),
+		"change": l.post("alpha", "torrents/stop", "hashes="+h1),
+		"add":    l.do("POST", "/alpha/api/v2/torrents/add", mtype, l.cookie("alpha"), multi(file("a", build(ann, "")))),
+	} {
+		if r.code != 503 || r.body != "This silo is not running" {
+			t.Error(name, r.code, r.body)
+		}
+	}
+	l.q.mu.Lock()
+	n := l.q.logins
+	l.q.mu.Unlock()
+	if l.upstream() != 0 || n != 0 {
+		t.Fatal("the torrent client was dialed")
+	}
+	// A foreign torrent is still refused and recorded.
+	if r := l.do("POST", "/alpha/api/v2/torrents/add", mtype, l.cookie("alpha"), multi(file("a", build("8:announce"+s("https://tracker-b.org/announce"), "")))); r.code != 415 {
+		t.Error(r)
+	}
+	l.off.Store(false)
+	l.q.body = "v5.2.4"
+	if r := get(); r.code != 200 || l.upstream() != 1 {
+		t.Error("not back:", r)
+	}
+	l.off.Store(true)
+	if r := get(); r.code != 503 || l.upstream() != 1 {
+		t.Error("an old connection was used:", r)
+	}
+}
+
+func TestGateNamesStayInside(t *testing.T) {
+	g := newServer(&memStore{}, func(string) (string, string, string) { return "http://tim-alpha-gate:8080", "u", "p" }, Options{}, time.Now)
+	g.dialer.Resolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("no network here") }}
+	_, err := g.client("alpha").Version(context.Background())
+	var d *net.DNSError
+	if !errors.As(err, &d) || d.Name != "tim-alpha-gate." {
+		t.Fatalf("%v", err)
+	}
+}
+
 // FuzzMultipart sends any body to the upload path. Whatever arrives at
 // qBittorrent must be clean.
 func FuzzMultipart(f *testing.F) {
@@ -689,7 +741,7 @@ func FuzzMultipart(f *testing.F) {
 		gotType = r.Header.Get("Content-Type")
 	}))
 	f.Cleanup(up.Close)
-	g := newServer(st, func(string) (string, string, string) { return up.URL, "u", "p" }, time.Now)
+	g := newServer(st, func(string) (string, string, string) { return up.URL, "u", "p" }, Options{}, time.Now)
 	tok := g.sess.start("alpha", arrPass)
 	f.Fuzz(func(t *testing.T, body []byte, ctype string) {
 		got = nil

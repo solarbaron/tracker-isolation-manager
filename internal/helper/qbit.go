@@ -27,7 +27,8 @@ func qbitForced(user, hash, savePath string) map[string]map[string]string {
 			`Session\AddTrackersEnabled`: "false", `Session\AddTrackersFromURLEnabled`: "false",
 			`Session\ReannounceWhenAddressChanged`: "false",
 		},
-		"Network":     {"PortForwardingEnabled": "false", `Proxy\Type`: "None"},
+		"Network": {"PortForwardingEnabled": "false", `Proxy\Type`: "None",
+			`Proxy\Profiles\BitTorrent`: "false", `Proxy\Profiles\Misc`: "false", `Proxy\Profiles\RSS`: "false"},
 		"LegalNotice": {"Accepted": "true"},
 		"AutoRun":     {"enabled": "false", "program": "", `OnTorrentAdded\Enabled`: "false", `OnTorrentAdded\Program`: ""},
 		"RSS":         {`Session\EnableProcessing`: "false", `AutoDownloader\EnableProcessing`: "false"},
@@ -36,6 +37,8 @@ func qbitForced(user, hash, savePath string) map[string]map[string]string {
 			`WebUI\LocalHostAuth`: "true", `WebUI\AuthSubnetWhitelistEnabled`: "false", `WebUI\UseUPnP`: "false",
 			`WebUI\HostHeaderValidation`: "false", `WebUI\HTTPS\Enabled`: "false", `DynDNS\Enabled`: "false",
 			`WebUI\MaxAuthenticationFailCount`: "0",
+			// At its first start it would download a country list from db-ip.com.
+			`Connection\ResolvePeerCountries`: "false", `Connection\ResolvePeerHostNames`: "false",
 		},
 	}
 }

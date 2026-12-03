@@ -70,5 +70,6 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.event(r.Context(), "", "info", "The settings were changed.")
+	s.wakeProwlarr()
 	return ok(w, v)
 }

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"tim/internal/helper"
+	"tim/internal/arr"
 )
 
 // ArrServer is Prowlarr, or the address part of an app.
@@ -55,6 +55,17 @@ type Arr interface {
 	Indexers(ctx context.Context) ([]Indexer, error)
 	Audit(ctx context.Context) ([]Finding, error)
 	Sync(ctx context.Context) (changes []string, findings []Finding, err error)
+
+	// See the functions of the same name in internal/arr. AddTracker also calls
+	// save with the new tracker. If that fails, the tracker is removed again.
+	Setup(ctx context.Context, want arr.Login, definitionsDone bool) (changes []string, st arr.SetupState, err error)
+	Definitions(ctx context.Context) ([]arr.Definition, error)
+	DefinitionFields(ctx context.Context, id string) (arr.Definition, []arr.Field, error)
+	Trackers(ctx context.Context) ([]arr.Tracker, error)
+	AddTracker(ctx context.Context, slug string, in arr.NewTracker, save func(arr.Tracker) error) (arr.Tracker, error)
+	EnableTracker(ctx context.Context, slug string, id int, on bool) (arr.Tracker, error)
+	TestTracker(ctx context.Context, slug string, id int) error
+	RemoveTracker(ctx context.Context, slug string, id int) (removed bool, err error)
 }
 
 const arrTime = 3 * time.Minute
@@ -69,6 +80,9 @@ type arrView struct {
 		URL    string `json:"url"`
 		Key    string `json:"key"` // always ""
 		HasKey bool   `json:"has_key"`
+		Auto   bool   `json:"auto"` // TIM finds and sets it up by itself
+		// CanAuto: it would, if the address were empty.
+		CanAuto bool `json:"can_auto"`
 	} `json:"prowlarr"`
 	Apps []arrAppView `json:"apps"`
 }
@@ -78,9 +92,10 @@ type arrAppView struct {
 	HasKey bool `json:"has_key"`
 }
 
-func viewArr(a ArrSettings) arrView {
+func (s *Server) viewArr(a ArrSettings) arrView {
 	v := arrView{Apps: []arrAppView{}}
 	v.Prowlarr.URL, v.Prowlarr.HasKey = a.Prowlarr.URL, a.Prowlarr.Key != ""
+	v.Prowlarr.Auto, v.Prowlarr.CanAuto = s.auto(a), s.canAuto()
 	for _, x := range a.Apps {
 		has := x.Key != ""
 		x.Key = ""
@@ -112,7 +127,7 @@ func (s *Server) getArr(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return ok(w, viewArr(a))
+	return ok(w, s.viewArr(a))
 }
 
 func (s *Server) putArr(w http.ResponseWriter, r *http.Request) error {
@@ -137,8 +152,12 @@ func (s *Server) putArr(w http.ResponseWriter, r *http.Request) error {
 	}
 	next := ArrSettings{Prowlarr: old.Prowlarr, Apps: []ArrApp{}}
 	if in.Prowlarr != nil {
-		if next.Prowlarr, err = checkServer("Prowlarr", *in.Prowlarr, old.Prowlarr.Key); err != nil {
+		if next.Prowlarr, err = checkServer("Prowlarr", *in.Prowlarr, old.Prowlarr); err != nil {
 			return err
+		}
+		// The key TIM found by itself belongs to its own Prowlarr only.
+		if s.auto(old) && !s.auto(next) && strings.TrimSpace(in.Prowlarr.Key) == "" {
+			next.Prowlarr.Key = ""
 		}
 	}
 	apps := []struct {
@@ -153,9 +172,9 @@ func (s *Server) putArr(w http.ResponseWriter, r *http.Request) error {
 	if len(apps) > 20 {
 		return fail(400, "There are too many apps.")
 	}
-	keys, seen := map[string]string{}, map[string]bool{}
+	known, seen := map[string]ArrServer{}, map[string]bool{}
 	for _, a := range old.Apps {
-		keys[a.ID] = a.Key
+		known[a.ID] = ArrServer{a.URL, a.Key}
 	}
 	for _, a := range apps {
 		x := ArrApp{ID: string(a.ID), Kind: a.Kind, Name: strings.TrimSpace(a.Name)}
@@ -175,7 +194,7 @@ func (s *Server) putArr(w http.ResponseWriter, r *http.Request) error {
 		if !plainText(x.Name, 60) {
 			return fail(400, "An app's name is too long or contains odd characters.")
 		}
-		srv, err := checkServer(x.Name, ArrServer{a.URL, a.Key}, keys[x.ID])
+		srv, err := checkServer(x.Name, ArrServer{a.URL, a.Key}, known[x.ID])
 		if err != nil {
 			return err
 		}
@@ -189,7 +208,8 @@ func (s *Server) putArr(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.event(r.Context(), "", "info", "The Prowlarr and app settings were changed.")
-	return ok(w, viewArr(next))
+	s.wakeProwlarr()
+	return ok(w, s.viewArr(next))
 }
 
 func newID() string {
@@ -199,7 +219,7 @@ func newID() string {
 }
 
 // checkServer keeps the stored key if none was sent. An empty address removes both.
-func checkServer(name string, in ArrServer, oldKey string) (ArrServer, error) {
+func checkServer(name string, in, old ArrServer) (ArrServer, error) {
 	raw := strings.TrimRight(strings.TrimSpace(in.URL), "/")
 	key := strings.TrimSpace(in.Key)
 	if raw == "" {
@@ -210,8 +230,12 @@ func checkServer(name string, in ArrServer, oldKey string) (ArrServer, error) {
 		u.RawQuery != "" || u.Fragment != "" || !plainText(raw, 300) {
 		return ArrServer{}, fail(400, "The address of %s must look like http://name:port", name)
 	}
+	// A stored key is never sent to another address than the one it was saved for.
+	if key == "" && old.URL != "" && raw != old.URL && old.Key != "" {
+		return ArrServer{}, fail(400, "The address of %s changed, so its API key is needed again.", name)
+	}
 	if key == "" {
-		key = oldKey
+		key = old.Key
 	}
 	if key != "" && !arrKeyRe.MatchString(key) {
 		return ArrServer{}, fail(400, "The API key of %s is not valid.", name)
@@ -219,19 +243,17 @@ func checkServer(name string, in ArrServer, oldKey string) (ArrServer, error) {
 	return ArrServer{URL: raw, Key: key}, nil
 }
 
-// arrError also removes the stored keys, in case an app repeats one.
+// arrError also removes stored secrets, in case an app repeats one.
 func (s *Server) arrError(ctx context.Context, what string, err error) error {
 	var ae *apiError
 	if errors.As(err, &ae) {
 		return ae
 	}
-	t := helper.Redact(err.Error())
-	if a, e := s.d.Arr.Load(ctx); e == nil {
-		for _, k := range arrKeys(a) {
-			t = strings.ReplaceAll(t, k, "…")
-		}
+	text, fixable := s.plain(ctx, err, nil)
+	if fixable {
+		return fail(409, "%s", text)
 	}
-	return fail(502, "%s: %s", what, t)
+	return fail(502, "%s: %s", what, text)
 }
 
 func arrKeys(a ArrSettings) []string {
@@ -254,7 +276,7 @@ func (s *Server) arrIndexers(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return s.arrError(ctx, "Prowlarr's list could not be read", err)
 	}
-	return ok(w, map[string]any{"indexers": orEmpty(l)})
+	return okBounded(w, map[string]any{"indexers": orEmpty(l)})
 }
 
 func (s *Server) arrAudit(w http.ResponseWriter, r *http.Request) error {

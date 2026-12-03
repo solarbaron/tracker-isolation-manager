@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"tim/internal/core"
+	"tim/internal/netname"
 )
 
 // browserPath splits /silo/<slug>/browser/<rest>.
@@ -163,6 +164,13 @@ func (s *Server) browser(w http.ResponseWriter, r *http.Request, slug, rest stri
 		http.Redirect(w, r, prefix+"/", http.StatusFound)
 		return
 	}
+	const missing = "The silo's browser cannot be reached. Start it, or wait a moment."
+	// Asking for a browser that is not there would send the silo's name to the
+	// home network's DNS.
+	if st, found := s.d.Manager.State(slug); !found || st.Parts["browser"].State != "running" {
+		say(502, missing)
+		return
+	}
 	target := s.d.BrowserURL(slug)
 	rp := &httputil.ReverseProxy{
 		Transport:     browserTransport,
@@ -203,7 +211,7 @@ func (s *Server) browser(w http.ResponseWriter, r *http.Request, slug, rest stri
 		},
 		ErrorHandler: func(http.ResponseWriter, *http.Request, error) {
 			if ctx.Err() == nil {
-				say(502, "The silo's browser cannot be reached. Start it, or wait a moment.")
+				say(502, missing)
 			}
 		},
 	}
@@ -212,19 +220,8 @@ func (s *Server) browser(w http.ResponseWriter, r *http.Request, slug, rest stri
 
 var browserTransport = &http.Transport{
 	Proxy: nil, // never through a proxy from our own environment
-	DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, err
-		}
-		// The dot at the end stops the home network's search domain from being
-		// added, so a stopped browser can never become another machine.
-		if net.ParseIP(host) == nil && !strings.Contains(host, ".") {
-			host += "."
-		}
-		d := net.Dialer{Timeout: 10 * time.Second}
-		return d.DialContext(ctx, network, net.JoinHostPort(host, port))
-	},
+	// A stopped browser can never become another machine on the home network.
+	DialContext:         netname.Dial(&net.Dialer{Timeout: 10 * time.Second}),
 	MaxIdleConnsPerHost: 8, IdleConnTimeout: time.Minute, ResponseHeaderTimeout: 30 * time.Second, DisableCompression: true,
 }
 
@@ -380,12 +377,15 @@ func (v *views) idle(slug string, since, now time.Time, limit time.Duration) boo
 }
 
 // Run does the regular work until ctx is done: it collects downloads, stops idle
-// browsers, and ends views after a logout.
+// browsers, ends views after a logout, and looks after Prowlarr.
 func (s *Server) Run(ctx context.Context) {
 	quick, slow := time.NewTicker(downloadEvery), time.NewTicker(30*time.Second)
 	defer quick.Stop()
 	defer slow.Stop()
 	defer s.loads.finish(s)
+	var loop sync.WaitGroup
+	loop.Go(func() { s.prowlarrLoop(ctx) })
+	defer loop.Wait()
 	defer s.views.revoke(func(*ticket) bool { return true })
 	for {
 		select {

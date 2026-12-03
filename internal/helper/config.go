@@ -43,7 +43,7 @@ func LoadConfig() (Config, error) {
 		Controller: env("TIM_CONTROLLER", "tim-controller"),
 		CoreNet:    env("TIM_CORE_NET", "tim-core"),
 		SelfImage:  env("TIM_IMAGE", "tim:latest"),
-		EchoHost:   env("TIM_ECHO_HOST", "api.ipify.org"),
+		EchoHost:   strings.ToLower(env("TIM_ECHO_HOST", "api.ipify.org")),
 		HomeSilo:   env("TIM_HOME_SILO", ""),
 		TestMode:   env("TIM_TEST_MODE", "") == "i-understand-this-is-unsafe",
 		Images: map[string]string{
@@ -63,6 +63,10 @@ func LoadConfig() (Config, error) {
 	}
 	if c.UID == 0 || c.GID == 0 {
 		return c, fmt.Errorf("TIM_UID and TIM_GID must not be 0")
+	}
+	// Not a full address: the rest is added to it.
+	if !spec.ValidDomain(c.EchoHost) {
+		return c, fmt.Errorf("TIM_ECHO_HOST must be a plain name like api.ipify.org")
 	}
 	if !filepath.IsAbs(c.State) || len(c.State) < 4 {
 		return c, fmt.Errorf("TIM_STATE must be a full host path")

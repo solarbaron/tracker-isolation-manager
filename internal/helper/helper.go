@@ -304,8 +304,71 @@ func firewallRules(egress string) string {
 	return strings.Join(r, "\n") + "\n"
 }
 
+// vpnEnv is gluetun's environment. Only names from spec.GluetunEnv can be added
+// by a silo.
+func vpnEnv(s *spec.Silo, egress string) []string {
+	env := []string{
+		"HTTPPROXY=on", "HTTPPROXY_LISTENING_ADDRESS=:8888", "HTTPPROXY_USER=tim", "HTTPPROXY_PASSWORD=" + s.GateKey,
+		"HTTPPROXY_STEALTH=on", "HTTPPROXY_LOG=off", "SHADOWSOCKS=off", "VERSION_INFORMATION=off",
+		// gluetun would tell four address sites about this exit. TIM asks one itself.
+		"PUBLICIP_ENABLED=off",
+		// Block lists come from GitHub at every start, from every exit. Answers with
+		// a private address are still refused without them.
+		"BLOCK_MALICIOUS=off", "BLOCK_SURVEILLANCE=off", "BLOCK_ADS=off", "DNS_UPDATE_PERIOD=0",
+		// A change in these files must lead to a new container.
+		"TIM_FILES=" + shortHash(controlRoles(s.CtrlKey)+firewallRules(egress)),
+	}
+	for _, k := range sortedKeys(s.VPN) {
+		env = append(env, k+"="+s.VPN[k])
+	}
+	if s.Timezone != "" {
+		env = append(env, "TZ="+s.Timezone)
+	}
+	return env
+}
+
 func endpoint(ifname string, aliases ...string) m {
 	return m{"Aliases": aliases, "DriverOpts": m{"com.docker.network.endpoint.ifname": ifname}}
+}
+
+// noSearch keeps the home network's own domain away from a silo. Otherwise every
+// name that is not found is asked again with it, through the VPN.
+var noSearch = []string{"."}
+
+func (h *Helper) vpnConfig(s *spec.Silo, egress, dir, auth, rules string) m {
+	return m{
+		"Image": h.cfg.Images["gluetun"], "Env": vpnEnv(s, egress), "Labels": labels(s), "Hostname": "vpn",
+		"HostConfig": m{
+			"CapAdd": []string{"NET_ADMIN"}, "Devices": []m{{"PathOnHost": "/dev/net/tun", "PathInContainer": "/dev/net/tun", "CgroupPermissions": "rwm"}},
+			"Binds":       []string{dir + ":/gluetun", auth + ":/gluetun/auth/config.toml:ro", rules + ":/iptables/post-rules.txt:ro"},
+			"NetworkMode": s.EgressNet(), "RestartPolicy": m{"Name": "unless-stopped"}, "Dns": []string{"127.0.0.1"}, "DnsSearch": noSearch,
+			"Sysctls": m{"net.ipv6.conf.all.disable_ipv6": "1"}, "LogConfig": logLimit, "Memory": 512 << 20, "PidsLimit": 200,
+			"SecurityOpt": []string{"no-new-privileges"},
+		},
+		"NetworkingConfig": m{"EndpointsConfig": m{s.EgressNet(): endpoint("eth0"), s.MidNet(): endpoint("eth1", vpnAlias)}},
+	}
+}
+
+func (h *Helper) gateConfig(s *spec.Silo) m {
+	web, _ := json.Marshal(s.Web)
+	genv := []string{"TIM_GATE_WEB=" + string(web), "TIM_GATE_DOMAINS=" + strings.Join(s.Domains, ","), "TIM_GATE_KEY=" + s.GateKey,
+		"TIM_GATE_VPN=" + vpnAlias, "TIM_GATE_ALIAS=gate", "TIM_ECHO_HOST=" + h.cfg.EchoHost}
+	if s.AllowHTTP || h.cfg.TestMode {
+		genv = append(genv, "TIM_GATE_ALLOW_HTTP=1")
+	}
+	// Behind the VPN the gate has no route to the internet at all, so even a
+	// bug in it cannot use the home address.
+	first, eps := s.MidNet(), m{s.MidNet(): endpoint("mid0"), s.LinkNet(): endpoint("link0", "gate", s.GateName())}
+	if s.WebDirect() {
+		first = s.WebNet()
+		eps[s.WebNet()] = endpoint("web0")
+	}
+	return m{
+		"Image": h.cfg.SelfImage, "Cmd": []string{"gate"}, "Env": genv, "Labels": labels(s), "User": "65534:65534",
+		"HostConfig": m{"CapDrop": []string{"ALL"}, "ReadonlyRootfs": true, "SecurityOpt": []string{"no-new-privileges"}, "DnsSearch": noSearch,
+			"NetworkMode": first, "RestartPolicy": m{"Name": "unless-stopped"}, "LogConfig": logLimit, "Memory": 256 << 20, "PidsLimit": 400},
+		"NetworkingConfig": m{"EndpointsConfig": eps},
+	}
 }
 
 // network brings up the silo's networks, VPN and gate. Nothing that could talk
@@ -339,29 +402,7 @@ func (h *Helper) network(ctx context.Context, s *spec.Silo) error {
 	if err := writeOwned(rules, firewallRules(egress), 0o644, 0, 0); err != nil {
 		return err
 	}
-	env := []string{
-		"HTTPPROXY=on", "HTTPPROXY_LISTENING_ADDRESS=:8888", "HTTPPROXY_USER=tim", "HTTPPROXY_PASSWORD=" + s.GateKey,
-		"HTTPPROXY_STEALTH=on", "HTTPPROXY_LOG=off", "SHADOWSOCKS=off", "VERSION_INFORMATION=off",
-		// A change in these files must lead to a new container.
-		"TIM_FILES=" + shortHash(controlRoles(s.CtrlKey)+firewallRules(egress)),
-	}
-	for _, k := range sortedKeys(s.VPN) {
-		env = append(env, k+"="+s.VPN[k])
-	}
-	if s.Timezone != "" {
-		env = append(env, "TZ="+s.Timezone)
-	}
-	changed, err := h.ensure(ctx, s.VPNName(), m{
-		"Image": h.cfg.Images["gluetun"], "Env": env, "Labels": labels(s), "Hostname": "vpn",
-		"HostConfig": m{
-			"CapAdd": []string{"NET_ADMIN"}, "Devices": []m{{"PathOnHost": "/dev/net/tun", "PathInContainer": "/dev/net/tun", "CgroupPermissions": "rwm"}},
-			"Binds":       []string{gl + ":/gluetun", auth + ":/gluetun/auth/config.toml:ro", rules + ":/iptables/post-rules.txt:ro"},
-			"NetworkMode": s.EgressNet(), "RestartPolicy": m{"Name": "unless-stopped"}, "Dns": []string{"127.0.0.1"},
-			"Sysctls": m{"net.ipv6.conf.all.disable_ipv6": "1"}, "LogConfig": logLimit, "Memory": 512 << 20, "PidsLimit": 200,
-			"SecurityOpt": []string{"no-new-privileges"},
-		},
-		"NetworkingConfig": m{"EndpointsConfig": m{s.EgressNet(): endpoint("eth0"), s.MidNet(): endpoint("eth1", vpnAlias)}},
-	})
+	changed, err := h.ensure(ctx, s.VPNName(), h.vpnConfig(s, egress, gl, auth, rules))
 	if err != nil {
 		return err
 	}
@@ -374,29 +415,12 @@ func (h *Helper) network(ctx context.Context, s *spec.Silo) error {
 	if err := h.d.Start(ctx, s.VPNName()); err != nil {
 		return err
 	}
-	web, _ := json.Marshal(s.Web)
-	genv := []string{"TIM_GATE_WEB=" + string(web), "TIM_GATE_DOMAINS=" + strings.Join(s.Domains, ","), "TIM_GATE_KEY=" + s.GateKey,
-		"TIM_GATE_VPN=" + vpnAlias, "TIM_GATE_ALIAS=gate", "TIM_ECHO_HOST=" + h.cfg.EchoHost}
-	if s.AllowHTTP || h.cfg.TestMode {
-		genv = append(genv, "TIM_GATE_ALLOW_HTTP=1")
-	}
-	// Behind the VPN the gate has no route to the internet at all, so even a
-	// bug in it cannot use the home address.
-	first, eps := s.MidNet(), m{s.MidNet(): endpoint("mid0"), s.LinkNet(): endpoint("link0", "gate", s.GateName())}
 	if s.WebDirect() {
 		if err := h.d.EnsureNetwork(ctx, s.WebNet(), false, lb); err != nil {
 			return err
 		}
-		first = s.WebNet()
-		eps[s.WebNet()] = endpoint("web0")
 	}
-	_, err = h.ensure(ctx, s.GateName(), m{
-		"Image": h.cfg.SelfImage, "Cmd": []string{"gate"}, "Env": genv, "Labels": labels(s), "User": "65534:65534",
-		"HostConfig": m{"CapDrop": []string{"ALL"}, "ReadonlyRootfs": true, "SecurityOpt": []string{"no-new-privileges"},
-			"NetworkMode": first, "RestartPolicy": m{"Name": "unless-stopped"}, "LogConfig": logLimit, "Memory": 256 << 20, "PidsLimit": 400},
-		"NetworkingConfig": m{"EndpointsConfig": eps},
-	})
-	if err != nil {
+	if _, err := h.ensure(ctx, s.GateName(), h.gateConfig(s)); err != nil {
 		return err
 	}
 	if err := h.d.Start(ctx, s.GateName()); err != nil {

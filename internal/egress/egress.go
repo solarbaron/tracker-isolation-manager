@@ -14,6 +14,7 @@ import (
 	"io"
 	"log"
 	"math"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -24,6 +25,7 @@ import (
 
 	"tim/internal/core"
 	"tim/internal/gate"
+	"tim/internal/netname"
 	"tim/internal/spec"
 )
 
@@ -57,6 +59,7 @@ const (
 	gateTimeout  = 5 * time.Second // the gate is on this machine
 	plainTimeout = 10 * time.Minute
 	idleTimeout  = 5 * time.Minute
+	longestPause = 6 * time.Second
 )
 
 type Options struct {
@@ -65,6 +68,9 @@ type Options struct {
 	// Ready may refuse a silo that has to stay quiet, for example because its
 	// web address changed. nil: every silo is ready.
 	Ready func(slug string) error
+	// Pause is the longest a new connection waits before it goes out. 0: 6
+	// seconds. Negative: no pause, for tests.
+	Pause time.Duration
 }
 
 type mux struct {
@@ -78,17 +84,19 @@ type mux struct {
 	notes   throttle
 	slots   chan struct{}
 	idle    time.Duration
+	pause   time.Duration
 }
 
 // NewMux is the handler for port 8422.
 func NewMux(store core.Store, opts Options) http.Handler {
 	m := &mux{store: store, gate: opts.Gate, ready: opts.Ready, direct: directDial(nil), general: generalHosts,
-		slots: make(chan struct{}, maxRequests), idle: idleTimeout}
+		slots: make(chan struct{}, maxRequests), idle: idleTimeout, pause: opts.Pause}
+	if m.pause == 0 {
+		m.pause = longestPause
+	}
 	if m.gate == nil {
 		m.gate = func(slug string) (string, string) {
-			// The dot at the end stops a missing gate from being looked up with
-			// the home network's search domain added.
-			return (&spec.Silo{Slug: slug}).GateName() + ".", gate.PortTracker
+			return netname.Full((&spec.Silo{Slug: slug}).GateName()), gate.PortTracker
 		}
 	}
 	return m
@@ -335,14 +343,19 @@ func (m *mux) serveSilo(w http.ResponseWriter, r *http.Request, t target, s *cor
 		blocked(w, "plain http is not allowed")
 		return
 	}
-	if m.ready != nil {
-		if err := m.ready(slug); err != nil {
-			http.Error(w, "TIM: this silo is not running", http.StatusServiceUnavailable)
-			return
-		}
-	}
 	if s.Spec.GateKey == "" {
 		http.Error(w, "TIM: this silo has no gate key", http.StatusBadGateway)
+		return
+	}
+	// Before the pause so that a stopped silo is refused at once, and after it
+	// because the silo may have been blocked meanwhile.
+	if !m.siloReady(w, slug) {
+		return
+	}
+	if !m.wait(ctx) {
+		return // the client hung up
+	}
+	if !m.siloReady(w, slug) {
 		return
 	}
 	gh, gp := m.gate(slug)
@@ -351,6 +364,34 @@ func (m *mux) serveSilo(w http.ResponseWriter, r *http.Request, t target, s *cor
 		return
 	}
 	m.tunnel(w, r, t, viaGate(net.JoinHostPort(gh, gp), s.Spec.GateKey))
+}
+
+func (m *mux) siloReady(w http.ResponseWriter, slug string) bool {
+	if m.ready == nil {
+		return true
+	}
+	if err := m.ready(slug); err != nil {
+		http.Error(w, "TIM: this silo is not running", http.StatusServiceUnavailable)
+		return false
+	}
+	return true
+}
+
+// wait holds a new connection for a random moment. One search asks all trackers
+// at once, and trackers that compare notes could see that from the second. The
+// request keeps its place in slots, so waiting ones cannot pile up.
+func (m *mux) wait(ctx context.Context) bool {
+	if m.pause <= 0 {
+		return true
+	}
+	t := time.NewTimer(rand.N(m.pause))
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 var errPrivate = errors.New("private address refused")
@@ -423,10 +464,13 @@ var gateDialer = &net.Dialer{Timeout: gateTimeout, Control: func(_, address stri
 	return nil
 }}
 
+// dialGate looks a gate up by its full name: the home network is never asked.
+var dialGate = netname.Dial(gateDialer)
+
 // viaGate opens a tunnel through a silo's gate.
 func viaGate(gateAddr, key string) gate.DialFunc {
 	return func(ctx context.Context, _, addr string) (net.Conn, error) {
-		c, err := gateDialer.DialContext(ctx, "tcp", gateAddr)
+		c, err := dialGate(ctx, "tcp", gateAddr)
 		if err != nil {
 			return nil, err
 		}
@@ -594,7 +638,7 @@ func (m *mux) forward(w http.ResponseWriter, r *http.Request, t target, via *url
 	if _, ok := out.Header["User-Agent"]; !ok {
 		out.Header.Set("User-Agent", "") // or Go would add its own
 	}
-	tr := &http.Transport{Proxy: http.ProxyURL(via), DialContext: gateDialer.DialContext, DisableKeepAlives: true,
+	tr := &http.Transport{Proxy: http.ProxyURL(via), DialContext: dialGate, DisableKeepAlives: true,
 		ResponseHeaderTimeout: 75 * time.Second, DisableCompression: true, MaxResponseHeaderBytes: maxHeaders}
 	resp, err := tr.RoundTrip(out)
 	if err != nil {

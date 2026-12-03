@@ -2,6 +2,7 @@
   import { api } from '../lib/api';
   import { ago, bytes, dateTime, ratio, speed } from '../lib/format';
   import { link } from '../lib/router.svelte';
+  import { limitWords } from '../lib/speed';
   import { ask, said, store } from '../lib/store.svelte';
   import { checkWords, PARTS, partSince, partWords, reminders, webExitWords } from '../lib/words';
   import type { Entry } from '../lib/types';
@@ -72,8 +73,10 @@
         <dd><span class="mono">{s.torrent_ip || '–'}</span> <span class="soft">VPN</span></dd>
         <dt>Open port</dt>
         <dd>{s.port || 'none'}</dd>
-        <dt>Down / up</dt>
-        <dd>{speed(s.down_speed)} / {speed(s.up_speed)}</dd>
+        <dt>Down</dt>
+        <dd>{speed(s.down_speed)} {#if e.silo.limits.down_kib}<a href={link('silo', slug, 'settings')}>{limitWords(e.silo.limits.down_kib)}</a>{/if}</dd>
+        <dt>Up</dt>
+        <dd>{speed(s.up_speed)} {#if e.silo.limits.up_kib}<a href={link('silo', slug, 'settings')}>{limitWords(e.silo.limits.up_kib)}</a>{/if}</dd>
         <dt>Ratio</dt>
         <dd>{ratio(s.ratio)} <span class="soft">uploaded ÷ downloaded</span></dd>
         <dt>Torrents</dt>

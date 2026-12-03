@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"tim/internal/gate"
+	"tim/internal/netname"
 )
 
 // LookupCoreAddr finds our own address on tim-core through its alias, which
@@ -25,7 +26,7 @@ func lookupCore(lookup func(context.Context, string) ([]string, error), alias st
 	defer cancel()
 	var last error
 	for {
-		as, err := lookup(ctx, alias)
+		as, err := lookup(ctx, netname.Full(alias))
 		switch {
 		case err != nil:
 			// Running out of time must not hide the real reason.

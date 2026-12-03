@@ -113,7 +113,7 @@ func TestRealQbittorrent(t *testing.T) {
 	l.st.silos["alpha"].Spec.Domains = []string{host}
 	var addr atomic.Value
 	addr.Store(base)
-	g := newServer(l.st, func(string) (string, string, string) { return addr.Load().(string), "tim", qbitPass }, time.Now)
+	g := newServer(l.st, func(string) (string, string, string) { return addr.Load().(string), "tim", qbitPass }, Options{}, time.Now)
 	hs := httptest.NewServer(g)
 	t.Cleanup(hs.Close)
 	l.g, l.url = g, hs.URL

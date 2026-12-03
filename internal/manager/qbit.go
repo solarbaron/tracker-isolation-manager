@@ -24,6 +24,9 @@ type QbitClient interface {
 	SetPrefs(ctx context.Context, p map[string]any) error
 	Pause(ctx context.Context, hashes []string) error
 	SetPort(ctx context.Context, port int) error
+	// SetLimits makes these the only speed limits, in KiB per second, 0 = none.
+	// Calling it again when nothing changed writes nothing.
+	SetLimits(ctx context.Context, down, up int64) error
 	Transfer(ctx context.Context) (Transfer, error)
 }
 
@@ -117,9 +120,9 @@ func foreignTracker(trackers, domains []string) (string, bool) {
 }
 
 // maintain is the part of a cycle that needs qBittorrent: forced settings, the
-// tracker audit, the forwarded port, free space and numbers. The first two are
-// safety checks; their outcome is the check "settings". Free space and the port
-// only warn.
+// speed limits, the tracker audit, the forwarded port, free space and numbers.
+// The settings and the audit are safety checks; their outcome is the check
+// "settings". The others only warn.
 func (a *silo) maintain(ctx context.Context, s *core.Silo, q QbitClient) core.Check {
 	ctx, cancel := context.WithTimeout(ctx, a.m.o.MaintainMax)
 	defer cancel()
@@ -150,6 +153,8 @@ func (a *silo) maintain(ctx context.Context, s *core.Silo, q QbitClient) core.Ch
 		}
 		a.m.event(a.slug, "warn", "Some qBittorrent settings were put back to their safe values: "+strings.Join(wrong, ", ")+".")
 	}
+
+	a.setLimits(ctx, s)
 
 	list, err := q.List(ctx)
 	if err != nil {

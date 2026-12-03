@@ -1,6 +1,6 @@
 import type {
-  Arr, Connect, Cross, CrossResult, CrossSilo, Entry, Finding, Indexer, Overview, PlugTest, Rules,
-  Session, Settings, Silo, SiloInput, State, TimEvent, Torrent,
+  Added, Arr, Connect, Cross, CrossResult, CrossSilo, Definition, Entry, Field, Finding, NewTracker, Overview, PlugTest,
+  ProwlarrStatus, Rules, Session, Settings, Silo, SiloInput, State, TimEvent, Torrent, Tracker,
 } from './types.ts';
 
 export class ApiError extends Error {
@@ -99,6 +99,7 @@ function normSilo(raw: any): Silo {
       proxy_expires: r.proxy_expires ?? null,
     },
     cross: normCross(raw?.cross),
+    limits: { down_kib: raw?.limits?.down_kib || 0, up_kib: raw?.limits?.up_kib || 0 },
     pinned_web_ip: raw?.pinned_web_ip ?? '',
   };
 }
@@ -136,11 +137,29 @@ function normEntry(e: any): Entry {
   return { silo, state: normState(e?.state, silo.slug) };
 }
 
-/** Everything the server needs when only a part of a silo changes. */
-export function toInput(s: Silo): SiloInput {
+const str = (x: unknown) => (typeof x === 'string' ? x : '');
+
+/** A list with doubles would stop the page from being drawn. */
+function once<T>(l: T[], key: (x: T) => unknown): T[] {
+  const seen = new Set();
+  return l.filter((x) => !seen.has(key(x)) && seen.add(key(x)));
+}
+
+function normTracker(t: any): Tracker {
+  return { id: Number(t?.id) || 0, name: str(t?.name), slug: str(t?.slug), definition: str(t?.definition), url: str(t?.url), enabled: !!t?.enabled, problem: str(t?.problem), waiting: !!t?.waiting && !t?.enabled };
+}
+
+function normDefinition(d: any): Definition {
   return {
-    name: s.name, domains: [...s.domains], vpn: { ...s.vpn }, web: { ...s.web },
-    timezone: s.timezone, lang: s.lang, storage: [...s.storage], rules: { ...s.rules }, indexers: [...s.indexers],
+    id: str(d?.id), name: str(d?.name) || str(d?.id), privacy: str(d?.privacy), language: str(d?.language), description: str(d?.description),
+    urls: [...new Set(list<unknown>(d?.urls).filter((u): u is string => typeof u === 'string' && u !== ''))],
+  };
+}
+
+function normField(f: any): Field {
+  return {
+    name: str(f?.name), label: str(f?.label) || str(f?.name), help: str(f?.help), type: str(f?.type), advanced: !!f?.advanced, secret: !!f?.secret,
+    value: f?.value ?? null, options: list<any>(f?.options).map((o) => ({ value: o?.value, name: str(o?.name) || String(o?.value ?? '') })),
   };
 }
 
@@ -169,7 +188,8 @@ export const api = {
   },
   silo: async (slug: string) => normEntry(await call('GET', `silos/${enc(slug)}`)),
   createSilo: async (s: SiloInput) => normEntry(await call('POST', 'silos', s)),
-  updateSilo: async (slug: string, s: SiloInput) => normEntry(await call('PUT', `silos/${enc(slug)}`, s)),
+  /** What is left out stays as it is on the server. */
+  updateSilo: async (slug: string, s: Partial<SiloInput>) => normEntry(await call('PUT', `silos/${enc(slug)}`, s)),
   deleteSilo: (slug: string) => call('DELETE', `silos/${enc(slug)}`, { confirm: slug }),
   act: async (slug: string, action: 'start' | 'stop' | 'check' | 'accept-address' | 'browser-start' | 'browser-stop') => {
     const r = await call<any>('POST', `silos/${enc(slug)}/${action}`, {});
@@ -203,15 +223,38 @@ export const api = {
 
   arr: async (): Promise<Arr> => {
     const a = await call<any>('GET', 'arr');
-    return { prowlarr: { url: a.prowlarr?.url ?? '', has_key: !!a.prowlarr?.has_key }, apps: list(a.apps) };
+    return { prowlarr: { url: a.prowlarr?.url ?? '', has_key: !!a.prowlarr?.has_key, auto: !!a.prowlarr?.auto, can_auto: !!a.prowlarr?.can_auto }, apps: list(a.apps) };
   },
   saveArr: (body: unknown) => call('PUT', 'arr', body),
-  indexers: async () => list<Indexer>((await call<any>('GET', 'arr/indexers')).indexers),
   audit: async () => list<Finding>((await call<any>('POST', 'arr/audit', {})).findings),
   sync: async () => {
     const r = await call<any>('POST', 'arr/sync', {});
     return { changes: list<string>(r.changes), findings: list<Finding>(r.findings) };
   },
+
+  prowlarr: async (): Promise<ProwlarrStatus> => {
+    const p = await call<any>('GET', 'prowlarr');
+    return { auto: !!p.auto, ready: !!p.ready, problem: str(p.problem), page_user: str(p.page_user), page_pass: str(p.page_pass), own_login: !!p.own_login };
+  },
+  prowlarrSetup: async () => {
+    const r = await call<any>('POST', 'prowlarr/setup', {});
+    return { changes: list<string>(r.changes), problem: str(r.problem) };
+  },
+  trackers: async () => once(list<any>((await call<any>('GET', 'trackers')).trackers).map(normTracker), (t) => t.id),
+  definitions: async () => once(list<any>((await call<any>('GET', 'trackers/definitions')).definitions).map(normDefinition), (d) => d.id),
+  definition: async (id: string) => {
+    const r = await call<any>('GET', `trackers/definitions/${enc(id)}`);
+    return { definition: normDefinition(r.definition), fields: list<any>(r.fields).map(normField) };
+  },
+  addTracker: async (slug: string, t: NewTracker): Promise<Added> => {
+    const r = await call<any>('POST', `silos/${enc(slug)}/trackers`, t);
+    return { tracker: normTracker(r.tracker), findings: list<Finding>(r.findings), enabled: !!r.enabled, note: str(r.note) };
+  },
+  trackerAct: async (slug: string, id: number, action: 'enable' | 'disable' | 'test') => {
+    const r = await call<any>('POST', `silos/${enc(slug)}/trackers/${id}/${action}`, {});
+    return r?.tracker ? normTracker(r.tracker) : null;
+  },
+  removeTracker: (slug: string, id: number) => call('DELETE', `silos/${enc(slug)}/trackers/${id}`),
 
   cross: async () => {
     const c = await call<any>('GET', 'cross');

@@ -47,11 +47,12 @@ In `.env`, check:
 | `TZ` | Your time zone |
 | `TIM_HOME_SILO` | Leave empty for now |
 
-**Only one storage folder?** In `compose.yml`, remove the block with `TIM_MUSIC` (four
-lines: `type`, `source`, `target`, `bind`) and change the `TIM_STORAGE` line to:
+**Only one storage folder?** Put it into `TIM_TANK`, leave `TIM_MUSIC` as it is, and run
+this once. It takes the second folder out of `compose.yml`:
 
 ```
-      TIM_STORAGE: "tank=${TIM_TANK:?}"
+cd /opt/tim/app
+sudo sed -i -e 's|,music=${TIM_MUSIC:?}||' -e '/- type: bind/{N;/TIM_MUSIC/{N;N;d}}' compose.yml
 ```
 
 ## 4. Pin the version
@@ -144,14 +145,16 @@ ports go around most firewalls.
 
 Now choose a password at once: the first visitor sets it. Then turn on **2FA** in Settings.
 
-## 8. Set up Prowlarr
+## 8. Prowlarr sets itself up
 
-Use TIM's Prowlarr. It is new and empty on purpose: an old one may hold proxies and
-links that leak.
+There is nothing to do. TIM finds its own Prowlarr, makes a login for it and sets the
+proxies. Open **Connections**: after a few minutes it must say **Ready**.
 
-1. Open Prowlarr (port 9697) and set a user name and password.
-2. Settings → General: copy the API key.
-3. In TIM, open **Connections**. Prowlarr's address is `http://prowlarr:9696`. Paste the key.
+- The login for Prowlarr's own page (port 9697) is shown there. You rarely need that page.
+- You set your own login in Prowlarr? It stays. TIM never changes it.
+- If you see a problem, press **Set up again**.
+- Don't bring an old Prowlarr: it may hold proxies and links that leak. If you must, use
+  **Use another Prowlarr**. TIM then no longer looks after it by itself.
 
 ## 9. Let Sonarr, Radarr and Lidarr join
 
@@ -175,15 +178,32 @@ networks:
 - `docker network connect tim-core sonarr` also works, but is lost when the container
   is made again.
 
-Then, in **Connections**:
+Then, in **Connections**, add each app: its address and its API key. Press **Apply settings**.
 
-1. Add each app. Use its container name, for example `http://sonarr:8989`, and its API key.
-2. Press **Check**. Read what it finds.
-3. Press **Apply settings**.
+| Address | Works? |
+|---|---|
+| The container's name: `http://sonarr:8989` | Yes. This is the best one |
+| A full name: `http://myserver.lan:8989` | Yes |
+| A number: `http://192.168.1.10:8989` | Yes |
+| A short name of your home network: `http://myserver:8989` | **No** |
+
+No Sonarr, Radarr or Lidarr? Skip this step.
 
 ## 10. Make your first silo
 
 Press **New silo**. Start with the tracker you would mind losing least.
+
+At the end, press **Add this tracker to Prowlarr**. (Later: the silo's tab **Tracker** →
+**Add tracker**.)
+
+1. Search the list. Pick your tracker.
+2. Choose its address. Only addresses of this silo can be chosen.
+3. Fill in what the tracker needs: a key, a cookie or your login. TIM hands it to
+   Prowlarr and does not keep it.
+4. Press **Add tracker**. TIM ties it to the silo, and to your apps. It is turned on when
+   the silo runs.
+
+The tracker is contacted only when it is turned on, and only through this silo.
 
 - The short name can't be changed later. Use 2 to 30 small letters, digits or dashes.
 - These names are taken: `general`, `core`, `controller`, `helper`, `probe`, `api`,
@@ -191,6 +211,9 @@ Press **New silo**. Start with the tracker you would mind losing least.
 - Run the pull-the-plug test before you add torrents.
 - **You already have an account there?** A new address can look like a stolen account.
   Read the rules, and tell staff first if they want that.
+
+**Speed limits:** the silo's settings → **Speed**, in MB/s. Empty means no limit. They
+work at once and nothing restarts.
 
 **Website from home:** only one silo may do this. Put its short name into `.env` as
 `TIM_HOME_SILO` and run `sudo docker compose up -d`.
@@ -204,7 +227,7 @@ Torrents stop during the update and start again after the checks.
 
 ```
 cd /opt/tim/app
-sudo git pull
+sudo git pull --autostash
 sudo docker pull ghcr.io/solarbaron/tracker-isolation-manager:latest
 sudo sed -i "s|^TIM_IMAGE=.*|TIM_IMAGE=$(sudo docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/solarbaron/tracker-isolation-manager:latest)|" .env
 sudo docker compose up -d
@@ -213,6 +236,38 @@ sudo docker compose up -d
 3. Run the pull-the-plug test of every silo again.
 
 Silos pick up the new version only because the `TIM_IMAGE` line changes. Don't skip it.
+
+`--autostash` keeps your own changes to `compose.yml`. If it says *CONFLICT* or *resulted
+in conflicts*, take the new file and make your change again (one storage folder: step 3):
+
+```
+cd /opt/tim/app
+sudo git checkout HEAD -- compose.yml
+```
+
+Your `.env` is never changed by an update. New lines in `.env.example` are optional.
+
+### From 0.1.1 or older
+
+`compose.yml` changed, so don't update only the image: use all commands above.
+
+| New | What you notice |
+|---|---|
+| TIM may read `/opt/tim/prowlarr`, to set Prowlarr up | The folder must exist. Nothing else to do |
+| Your Prowlarr login, key and trackers | They stay. A Prowlarr somewhere else stays yours |
+| Prowlarr comes from `ghcr.io` | The same program, downloaded once more. If `PROWLARR_IMAGE` is in your `.env`, change it or remove it |
+| Prowlarr sends no statistics | Nothing |
+| Home address: asked at another site | Nothing. If you block sites, allow `checkip.amazonaws.com` |
+| `TIM_ECHO_HOST` in `.env` now works | If you have that line: only a name, no `https://`, and another site than the one for the home address |
+| **Short home names stop working** for Sonarr, Radarr and Lidarr, like `http://myserver:8989` | In **Connections**, use the container's name, a full name (`myserver.lan`) or a number |
+| You can add a tracker only when **Connections** says **Ready** | Wait a few minutes after the update |
+| Each silo waits up to 45 seconds before it starts | Silos come back one by one |
+| Speed limits | None until you set one |
+
+With only the new image and the old `compose.yml`, TIM still works, but Prowlarr does not
+set itself up. Keep its address in **Connections** then: without it, TIM forgets Prowlarr.
+The address `http://prowlarr:9696` then means the Prowlarr that comes with TIM, and no
+other machine. While that one is stopped, your router is asked for the name `prowlarr`.
 
 ## Build it yourself
 

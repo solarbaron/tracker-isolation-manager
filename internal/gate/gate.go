@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/net/proxy"
 
+	"tim/internal/netname"
 	"tim/internal/spec"
 )
 
@@ -61,6 +62,40 @@ func publicOnly(_, address string, _ syscall.RawConn) error {
 		return errors.New("private address refused")
 	}
 	return nil
+}
+
+// privateOnly is for gluetun, which is always on a private network. A public
+// answer to its name comes from somewhere else, and must not get the keys.
+func privateOnly(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	if ip := net.ParseIP(host); ip == nil || IsPublic(ip) {
+		return errors.New("public address refused")
+	}
+	return nil
+}
+
+// rooted ends a name with a dot, so that no search domain is ever added to it.
+func rooted(host string) string {
+	if host == "" || strings.HasSuffix(host, ".") || net.ParseIP(host) != nil {
+		return host
+	}
+	return host + "."
+}
+
+// dialer looks names up exactly as they are and checks every address with
+// control before connecting.
+func dialer(timeout time.Duration, control func(network, address string, c syscall.RawConn) error) DialFunc {
+	d := &net.Dialer{Timeout: timeout, Control: control}
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		h, p, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		return d.DialContext(ctx, network, net.JoinHostPort(rooted(h), p))
+	}
 }
 
 func IsPublic(ip net.IP) bool {
@@ -127,24 +162,22 @@ func (c ctxDialer) DialContext(ctx context.Context, n, a string) (net.Conn, erro
 
 // Dialers builds the two exits of a silo.
 func Dialers(c Config) (web, vpn DialFunc, err error) {
-	plain := (&net.Dialer{Timeout: 15 * time.Second}).DialContext
-	outside := &net.Dialer{Timeout: 15 * time.Second, Control: publicOnly}
+	outside := dialer(15*time.Second, publicOnly)
 	if c.AllowHTTP { // tests keep their proxy on a private network
-		outside.Control = nil
+		outside = dialer(15*time.Second, nil)
 	}
-	vpn = connectVia(plain, net.JoinHostPort(c.VPNHost, "8888"), "tim", c.Key)
+	vpn = connectVia(dialer(15*time.Second, privateOnly), net.JoinHostPort(c.VPNHost, "8888"), "tim", c.Key)
 	switch c.Web.Kind {
 	case spec.WebVPN:
 		return vpn, vpn, nil
 	case spec.WebHome:
-		d := &net.Dialer{Timeout: 15 * time.Second, Control: publicOnly}
-		return d.DialContext, vpn, nil
+		return dialer(15*time.Second, publicOnly), vpn, nil
 	case spec.WebProxy:
 		u, err := spec.ParseProxy(c.Web.ProxyURL)
 		if err != nil {
 			return nil, nil, err
 		}
-		under := DialFunc(outside.DialContext)
+		under := outside
 		if c.Web.ViaVPN {
 			under = vpn
 		}
@@ -329,6 +362,7 @@ func relay(bind, port, target string) error {
 	if err != nil {
 		return err
 	}
+	dial := dialer(10*time.Second, privateOnly)
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -337,7 +371,7 @@ func relay(bind, port, target string) error {
 			}
 			go func() {
 				defer c.Close()
-				u, err := net.DialTimeout("tcp", target, 10*time.Second)
+				u, err := dial(context.Background(), "tcp", target)
 				if err != nil {
 					return
 				}
@@ -381,6 +415,7 @@ func Run(c Config) error {
 // LinkAddr finds our address on the link network through its alias. The name
 // exists there and nowhere else, so we never listen on the egress side.
 func LinkAddr(name string) (string, error) {
+	name = netname.Full(name)
 	var last error
 	for i := 0; i < 30; i++ {
 		as, err := net.LookupHost(name)

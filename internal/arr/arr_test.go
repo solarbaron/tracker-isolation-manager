@@ -33,6 +33,18 @@ type fakeApp struct {
 	failPut  string // path whose PUT fails
 	calls    []string
 	onWrite  func()
+	// Prowlarr only.
+	login      Login // its page's real login
+	noUpdate   bool  // the definitions cannot be downloaded
+	commands   []obj
+	logs       []obj
+	ownUpdate  obj // an update Prowlarr started by itself
+	testSays   string
+	tested     []obj
+	dropCreate bool   // save a new record, but break the answer
+	refuse     string // refuse a new record with these words
+	createCode int    // save a new record, but answer with this code
+	onCreate   func(obj)
 }
 
 func loadJSON(t *testing.T, name string, out any) {
@@ -69,6 +81,17 @@ func mask(o obj) obj {
 func (f *fakeApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if r.URL.Path == "/login" {
+		f.calls = append(f.calls, "LOGIN")
+		to := "/login?returnUrl=/&loginFailed=true"
+		if (Login{r.FormValue("username"), r.FormValue("password")}) == f.login && f.login.User != "" {
+			http.SetCookie(w, &http.Cookie{Name: "ProwlarrAuth", Value: "x"})
+			to = "/"
+		}
+		w.Header().Set("Location", to)
+		w.WriteHeader(302)
+		return
+	}
 	if r.Header.Get("X-Api-Key") != "the-key" {
 		w.WriteHeader(401)
 		return
@@ -90,9 +113,61 @@ func (f *fakeApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				no("Allowed Hosts is required when 'Authentication Required' is not 'Enabled'")
 				return
 			}
+			if pw := in.str("password"); pw != f.host.str("password") {
+				if pw != in.str("passwordConfirmation") {
+					no("Must match Password")
+					return
+				}
+				f.login = Login{in.str("username"), pw}
+				in["password"] = "HASH-of-it"
+			}
+			in["passwordConfirmation"] = ""
 			f.host = in
 		}
 		say(f.host)
+		return
+	case p == pCommand && r.Method == "POST":
+		if c := f.ownUpdate; c != nil && c["status"] == "started" { // not waited for: its failure comes in the middle
+			f.logs = append([]obj{{"id": len(f.logs) + 1, "level": "error", "logger": "IndexerDefinitionUpdateService", "message": "Definition update failed: no way out"}}, f.logs...)
+		}
+		in["id"], in["status"] = len(f.commands)+1, "started"
+		f.commands = append(f.commands, in)
+		say(in)
+		return
+	case p == pCommand:
+		l := []obj{}
+		for _, c := range append(slices.Clone(f.commands), f.ownUpdate) {
+			if c != nil {
+				l = append(l, obj{"id": c["id"], "name": c["name"], "status": c["status"]})
+			}
+		}
+		say(l)
+		if c := f.ownUpdate; c != nil && c["status"] == "started" { // Prowlarr's own try fails
+			c["status"] = "completed"
+			f.logs = append([]obj{{"id": len(f.logs) + 1, "level": "error", "logger": "IndexerDefinitionUpdateService", "message": "Definition update failed: no way out"}}, f.logs...)
+		}
+		return
+	case strings.HasPrefix(p, pCommand+"/"):
+		n, _ := strconv.Atoi(strings.TrimPrefix(p, pCommand+"/"))
+		c := f.commands[n-1]
+		say(obj{"id": n, "status": c["status"]})
+		if c["status"] == "started" { // it is done the next time
+			c["status"] = "completed"
+			if f.noUpdate {
+				f.logs = append([]obj{{"id": len(f.logs) + 1, "level": "error", "logger": "IndexerDefinitionUpdateService", "message": "Definition update failed: no way out"}}, f.logs...)
+			}
+		}
+		return
+	case p == pLog:
+		say(obj{"records": f.logs})
+		return
+	case p == pIndexer+"/test":
+		f.tested = append(f.tested, in)
+		if f.testSays != "" {
+			no(f.testSays)
+			return
+		}
+		say(obj{})
 		return
 	case strings.HasSuffix(p, "/schema"):
 		say(f.schema)
@@ -175,8 +250,23 @@ func (f *fakeApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					max = o.id()
 				}
 			}
+			if f.refuse != "" {
+				no(f.refuse)
+				return
+			}
 			in["id"] = max + 1
+			if f.onCreate != nil {
+				f.onCreate(in)
+			}
 			f.lists[path] = append(list, in)
+			if f.dropCreate {
+				f.dropCreate = false
+				panic(http.ErrAbortHandler)
+			}
+			if f.createCode != 0 {
+				w.WriteHeader(f.createCode)
+				return
+			}
 		} else {
 			for i := range list {
 				if list[i].id() == id {

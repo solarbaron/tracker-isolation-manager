@@ -51,6 +51,11 @@ jobs:
           go mod verify
           go vet ./...
           go test -race ./...
+      - name: Compose file and scripts
+        run: |
+          python3 -I scripts/test_compose.py
+          python3 -I -B scripts/test_split_fastresume.py
+          for f in test/e2e/*.sh; do bash -n "$f"; done
 
   image:
     needs: test

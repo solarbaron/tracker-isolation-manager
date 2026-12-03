@@ -33,6 +33,10 @@ type Options struct {
 	ForcedPrefs func() map[string]any
 	// HomeIP skips asking for the home address. Tests only.
 	HomeIP string
+	// HomeEcho is the site that is asked for the home address. It is not the one
+	// the silos ask: one site must not see the home address and all exits. Empty =
+	// checkip.amazonaws.com, and in test mode the silos' site.
+	HomeEcho string
 	// HomeLookup replaces the way the home address is looked up. Tests only.
 	HomeLookup func(ctx context.Context) (string, error)
 	// Dial replaces how the gates are reached. Tests only.
@@ -53,13 +57,20 @@ type Options struct {
 	StartGrace  time.Duration // how long the helper may be missing at our own start before an alarm
 	PlugWait    time.Duration // pause after the VPN was stopped in a plug test
 
-	HomeEvery     time.Duration // how often the home address is looked up
-	HomeFresh     time.Duration // a check looks it up again if it is older than this
+	HomeEvery     time.Duration // how often the home address is looked up, give or take
 	HomeMaxAge    time.Duration // older than this counts as unknown
 	AddressMemory time.Duration // how long an address stays reserved for the silo last seen on it
 	EventEvery    time.Duration // the same text is recorded at most this often
 	HangLimit     time.Duration // a silo's goroutine that is silent this long is treated as stuck
 	ShutdownStop  time.Duration // time to stop torrents when the controller exits
+
+	// Pauses of a random length. They keep the home address and the silos' exits
+	// from showing up at the same moment, which would show that they belong
+	// together. Negative = no pause.
+	HomeGap       time.Duration // between a home lookup and a question through a silo: half to one and a half times this
+	AskGap        time.Duration // at most this, between the two questions of one check
+	StartSpread   time.Duration // at most this, before an enabled silo starts after a controller start
+	RecheckSpread time.Duration // at most this, before a silo is checked again after the home address changed
 
 	// DefaultMinFreeGB applies to storage with no limit of its own.
 	DefaultMinFreeGB int
@@ -85,12 +96,20 @@ func (o *Options) defaults() {
 	set(&o.StartGrace, 20*time.Second)
 	set(&o.PlugWait, 5*time.Second)
 	set(&o.HomeEvery, 10*time.Minute)
-	set(&o.HomeFresh, time.Minute)
 	set(&o.HomeMaxAge, 15*time.Minute)
 	set(&o.AddressMemory, 30*24*time.Hour)
 	set(&o.EventEvery, 10*time.Minute)
 	set(&o.HangLimit, 15*time.Minute)
 	set(&o.ShutdownStop, 8*time.Second)
+	pause := func(d *time.Duration, v time.Duration) {
+		if *d == 0 {
+			*d = v
+		}
+	}
+	pause(&o.HomeGap, 4*time.Second)
+	pause(&o.AskGap, 3*time.Second)
+	pause(&o.StartSpread, 45*time.Second)
+	pause(&o.RecheckSpread, time.Minute)
 	if o.ForcedPrefs == nil {
 		o.ForcedPrefs = forcedPrefs
 	}
@@ -122,6 +141,8 @@ type Manager struct {
 	home  *home
 	book  *book
 
+	dialer net.Dialer // reaches the gates, and the home address site
+
 	ctx    context.Context // ends when the controller shuts down
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -151,6 +172,7 @@ func New(store core.Store, h core.Helper, o Options) *Manager {
 	o.defaults()
 	m := &Manager{store: store, h: h, o: o, silos: map[string]*silo{}, free: map[string]freeValue{}, evSeen: map[string]time.Time{}}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
+	m.dialer.Timeout = 10 * time.Second
 	m.home = newHome(m)
 	m.book = &book{m: m}
 	return m
@@ -176,7 +198,7 @@ func (m *Manager) Run(ctx context.Context) error {
 	m.wg.Go(func() { m.home.get(m.ctx, 0) }) // known even if no silo is started
 	watch := time.NewTicker(m.o.WatchEvery)
 	defer watch.Stop()
-	home := time.NewTicker(m.o.HomeEvery)
+	home := time.NewTimer(around(m.o.HomeEvery))
 	defer home.Stop()
 	for {
 		select {
@@ -184,6 +206,7 @@ func (m *Manager) Run(ctx context.Context) error {
 			m.shutdown()
 			return ctx.Err()
 		case <-home.C:
+			home.Reset(around(m.o.HomeEvery))
 			m.wg.Go(func() { m.home.get(m.ctx, 0) })
 		case <-watch.C:
 			m.watchdog()
@@ -234,6 +257,14 @@ func (m *Manager) watchdog() {
 	}
 }
 
+func (m *Manager) alive(slug string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if a := m.silos[slug]; a != nil {
+		a.alive()
+	}
+}
+
 func (m *Manager) all() []*silo {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -276,20 +307,36 @@ func (m *Manager) get(ctx context.Context, slug string) (*silo, error) {
 }
 
 // Update changes a stored silo in one step. Everyone who edits silos while the
-// manager runs should use it, so that no edit is lost.
+// manager runs should use it, so that no edit is lost. Changed speed limits take
+// effect at once; everything else needs Apply.
 func (m *Manager) Update(ctx context.Context, slug string, f func(*core.Silo) error) error {
+	limits, err := m.update(ctx, slug, f)
+	if err != nil || !limits {
+		return err
+	}
+	m.mu.Lock()
+	a := m.silos[slug]
+	m.mu.Unlock()
+	if a != nil {
+		a.send(cmdLimits)
+	}
+	return nil
+}
+
+func (m *Manager) update(ctx context.Context, slug string, f func(*core.Silo) error) (limits bool, err error) {
 	m.storeMu.Lock()
 	defer m.storeMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	s, err := m.store.GetSilo(ctx, slug)
 	if err != nil {
-		return err
+		return false, err
 	}
+	old := s.Limits
 	if err := f(s); err != nil {
-		return err
+		return false, err
 	}
-	return m.store.PutSilo(ctx, s)
+	return s.Limits != old, m.store.PutSilo(ctx, s)
 }
 
 func (m *Manager) setEnabled(ctx context.Context, slug string, on bool) error {
@@ -319,10 +366,23 @@ func (m *Manager) States() []core.State {
 // not known (never learned, or too old to count).
 func (m *Manager) HomeIP() string {
 	ip, ok := m.home.cached(m.o.HomeMaxAge)
-	if !ok {
+	m.mu.Lock()
+	c := m.cfg
+	m.mu.Unlock()
+	if !ok || c != nil && m.oneSite(c) != nil {
 		return ""
 	}
 	return ip
+}
+
+// Running reports whether a silo's torrents run and its last check passed. It
+// asks nobody, so it can be called before every request to a silo: the names of
+// containers that are not there must not be looked up.
+func (m *Manager) Running(slug string) bool {
+	m.mu.Lock()
+	a := m.silos[slug]
+	m.mu.Unlock()
+	return a != nil && a.phase() == core.Running
 }
 
 // WebAllowed reports whether website traffic of a silo is safe right now: its
@@ -400,14 +460,21 @@ func (m *Manager) StopAll(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Apply returns at once. A running silo whose settings changed is stopped and
-// goes through a full start with the new ones.
+// Apply returns at once. A silo whose spec changed is stopped and goes through a
+// full start with the new one. Anything else (the name, rules, speed limits) has
+// nothing to do with safety, so nothing is stopped and nothing is checked again.
 func (m *Manager) Apply(ctx context.Context, slug string) error {
 	a, err := m.get(ctx, slug)
 	if err != nil {
 		return err
 	}
-	_, err = a.send(cmdApply)
+	k := cmdApply
+	gctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if s, err := m.store.GetSilo(gctx, slug); err == nil && sameSpec(s.Spec, a.lastSpec()) {
+		k = cmdRefresh
+	}
+	_, err = a.send(k)
 	return err
 }
 
@@ -520,10 +587,14 @@ func (m *Manager) call(ctx context.Context, max time.Duration, action string, r 
 // config is what the helper told us about itself. Asked again now and then,
 // because a restarted helper may have new settings.
 func (m *Manager) config(ctx context.Context) (*helper.PublicConfig, error) {
+	return m.configAt(ctx, 10*time.Minute)
+}
+
+func (m *Manager) configAt(ctx context.Context, maxAge time.Duration) (*helper.PublicConfig, error) {
 	m.mu.Lock()
 	cfg, at := m.cfg, m.cfgAt
 	m.mu.Unlock()
-	if cfg != nil && time.Since(at) < 10*time.Minute {
+	if cfg != nil && time.Since(at) < maxAge {
 		return cfg, nil
 	}
 	r, err := m.call(ctx, 15*time.Second, "config", helper.Request{})

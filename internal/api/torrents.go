@@ -30,7 +30,18 @@ func (s *Server) torrents(r *http.Request) (*core.Silo, Torrents, error) {
 	if s.d.Torrents == nil {
 		return nil, nil, errNotYet
 	}
+	// Asking a client that is not there would send the silo's name to the home
+	// network's DNS.
+	if !s.up(x.Spec.Slug) {
+		return nil, nil, fail(409, "The silo is not running.")
+	}
 	return x, s.d.Torrents, nil
+}
+
+// up: the silo's containers are there. It may be checked again at the moment.
+func (s *Server) up(slug string) bool {
+	st, found := s.d.Manager.State(slug)
+	return found && (st.Phase == core.Running || st.Phase == core.Checking)
 }
 
 func clientError(what string, err error, x *core.Silo) error {

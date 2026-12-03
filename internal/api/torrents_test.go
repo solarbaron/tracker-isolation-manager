@@ -147,3 +147,24 @@ func TestAddTorrent(t *testing.T) {
 		t.Error("something was added")
 	}
 }
+
+// The name of a silo that is off must never reach the home network's DNS.
+func TestTorrentsOfAStoppedSiloAreNotAskedFor(t *testing.T) {
+	w := torrentWorld(t, core.Rules{})
+	w.tor.list = []core.Torrent{{Hash: hashA, Name: "a name", Progress: 1}}
+	for _, p := range []core.Phase{core.Stopped, core.Starting, core.Blocked, core.Failed} {
+		w.man.phase("alpha", p)
+		w.want(409, "GET", "/api/silos/alpha/torrents", nil)
+		for _, a := range []string{"pause", "resume", "recheck", "delete"} {
+			w.want(409, "POST", "/api/silos/alpha/torrents/"+hashA+"/"+a, nil)
+		}
+	}
+	if len(w.tor.calls) != 0 || w.tor.listed != 0 {
+		t.Error(w.tor.calls, w.tor.listed)
+	}
+	// A regular check is no reason for an empty list.
+	for _, p := range []core.Phase{core.Running, core.Checking} {
+		w.man.phase("alpha", p)
+		w.want(200, "GET", "/api/silos/alpha/torrents", nil)
+	}
+}

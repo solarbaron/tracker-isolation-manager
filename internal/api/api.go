@@ -54,6 +54,10 @@ type Deps struct {
 	Update func(ctx context.Context, slug string, f func(*core.Silo) error) error
 	// WithSession tells Auth which session is asking (store.WithSession).
 	WithSession func(ctx context.Context, token string) context.Context
+	// ProwlarrURL and ProwlarrKey are set if TIM runs its own Prowlarr and may set
+	// it up by itself. ProwlarrKey reads the API key from Prowlarr's folder.
+	ProwlarrURL string
+	ProwlarrKey func() (string, error)
 	// PlainErrors may be shown to the person as they are.
 	PlainErrors []error
 
@@ -85,6 +89,8 @@ type Server struct {
 	save   sync.Mutex // one save at a time, so the rules between silos hold
 	views  views
 	loads  downloads
+	prow   prowlarr
+	trk    trackers
 	hosts  map[string]bool
 }
 
@@ -130,8 +136,11 @@ func New(d Deps) *Server {
 			s.hosts[h] = true
 		}
 	}
+	s.d.ProwlarrURL = strings.TrimRight(d.ProwlarrURL, "/")
 	s.views.init(d.Now())
 	s.loads.init()
+	s.prow.wake = make(chan struct{}, 1)
+	s.trk.told = map[string]string{}
 	s.routes = []route{
 		{"GET", "/api/session", true, s.session},
 		{"POST", "/api/setup", true, s.setup},
@@ -165,6 +174,15 @@ func New(d Deps) *Server {
 		{"GET", "/api/arr/indexers", false, s.arrIndexers},
 		{"POST", "/api/arr/audit", false, s.arrAudit},
 		{"POST", "/api/arr/sync", false, s.arrSync},
+
+		{"GET", "/api/prowlarr", false, s.getProwlarr},
+		{"POST", "/api/prowlarr/setup", false, s.postProwlarrSetup},
+		{"GET", "/api/trackers", false, s.listTrackers},
+		{"GET", "/api/trackers/definitions", false, s.listDefinitions},
+		{"GET", "/api/trackers/definitions/{id}", false, s.getDefinition},
+		{"POST", "/api/silos/{slug}/trackers", false, s.addTracker},
+		{"POST", "/api/silos/{slug}/trackers/{id}/{action}", false, s.trackerAction},
+		{"DELETE", "/api/silos/{slug}/trackers/{id}", false, s.removeTracker},
 
 		{"GET", "/api/cross", false, s.getCross},
 		{"PUT", "/api/cross/{slug}", false, s.putCross},

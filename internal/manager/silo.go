@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"maps"
-	"math/rand/v2"
 	"reflect"
 	"slices"
 	"strings"
@@ -31,7 +30,13 @@ const (
 	cmdAccept
 	cmdPlug
 	cmdHome
+	cmdRefresh // apply settings that need no restart
+	cmdLimits  // only the speed limits changed
 )
+
+// patient commands are not about safety. They read the newest settings when their
+// turn comes, so one of a kind is enough, and a check that is due goes first.
+func (k cmdKind) patient() bool { return k == cmdRefresh || k == cmdLimits }
 
 // interrupts reports whether a command cancels what is going on. Anything that
 // was in the middle of proving a silo safe has to begin again.
@@ -79,9 +84,11 @@ type silo struct {
 	beat atomic.Int64
 
 	// Below: only touched by the goroutine.
-	on         bool // should run
-	torrentsOn bool // may be running; true whenever we are not sure
-	applied    *core.Silo
+	on         bool                 // should run
+	torrentsOn bool                 // may be running; true whenever we are not sure
+	applied    *core.Silo           // what it runs with
+	tried      *spec.Silo           // what the last start used
+	gate       *helper.PublicConfig // what the helper said when the gate was started
 	pinned     string
 	lock       locks
 	lockLoaded bool
@@ -138,7 +145,16 @@ func (a *silo) put(c command) (chan error, error) {
 	if a.closed {
 		return nil, core.ErrNotFound
 	}
-	a.queue = append(a.queue, c)
+	if c.kind.patient() && slices.ContainsFunc(a.queue, func(q command) bool { return q.kind == c.kind }) {
+		c.done <- nil
+		return c.done, nil
+	}
+	if c.kind == cmdHome {
+		// First, because the silo may be on the home address now.
+		a.queue = slices.Insert(a.queue, 0, c)
+	} else {
+		a.queue = append(a.queue, c)
+	}
 	if c.kind.interrupts() && a.cancel != nil {
 		a.cancel()
 	}
@@ -239,6 +255,16 @@ func (a *silo) pop() (command, bool) {
 	return c, true
 }
 
+// checkFirst reports whether a check is due and the next command can wait for it.
+func (a *silo) checkFirst() bool {
+	if !a.on || time.Now().Before(a.nextCheck) {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.queue) > 0 && a.queue[0].kind.patient()
+}
+
 // begin opens an operation. It is born cancelled if a command that would cancel
 // it is already waiting.
 func (a *silo) begin() context.Context {
@@ -281,13 +307,19 @@ func (a *silo) loop() {
 			a.lastStop()
 			return
 		}
+		// At most one check before each command, or one that does not get through
+		// would come again and again.
+		if a.checkFirst() {
+			a.op(a.tick)
+			a.alive()
+		}
 		if c, ok := a.pop(); ok {
 			if a.handle(c) {
 				return
 			}
 			continue
 		}
-		t := time.NewTimer(a.m.o.WatchEvery)
+		t := time.NewTimer(a.pause())
 		select {
 		case <-a.wake:
 		case <-a.m.ctx.Done():
@@ -296,6 +328,16 @@ func (a *silo) loop() {
 		}
 		t.Stop()
 	}
+}
+
+// pause is how long to wait for the next look. It ends at the planned check, or
+// its random moment would count for nothing.
+func (a *silo) pause() time.Duration {
+	d := a.m.o.WatchEvery
+	if a.on {
+		d = min(d, max(time.Until(a.nextCheck), 100*time.Millisecond))
+	}
+	return d
 }
 
 func (a *silo) op(f func(context.Context)) {
@@ -317,11 +359,14 @@ func (a *silo) init() {
 	if !a.stopTorrents(a.m.o.StartGrace) {
 		return
 	}
+	if a.on {
+		// Stopping never waits, starting does: all silos at once after a restart
+		// would show that they belong together.
+		a.nextCheck = time.Now().Add(random(a.m.o.StartSpread))
+		a.mark(core.Starting, "Silos start one after another.")
+		return
+	}
 	a.op(func(ctx context.Context) {
-		if a.on {
-			a.bringUp(ctx)
-			return
-		}
 		a.downDue = true
 		a.watchStopped(ctx)
 	})
@@ -361,7 +406,11 @@ func (a *silo) handle(c command) (gone bool) {
 	case cmdStop:
 		err = a.stop()
 	case cmdApply:
-		a.apply(ctx)
+		a.apply(ctx, true)
+	case cmdRefresh:
+		a.apply(ctx, false)
+	case cmdLimits:
+		a.limits(ctx)
 	case cmdDelete:
 		if err = a.delete(); err == nil {
 			a.mu.Lock()
@@ -552,10 +601,7 @@ func (a *silo) block(reason string, v *verdict) {
 	was := a.phase()
 	announce := a.mark(core.Blocked, reason)
 	if v != nil && v.torrentBad && a.torrentsOn {
-		// A client that is told to stop says goodbye to its trackers, and it would
-		// do so from the wrong address. Without a VPN it cannot.
-		s := a.lastSpec()
-		a.m.cutVPN(&s)
+		a.cut()
 	}
 	if !a.stopTorrents(0) {
 		return
@@ -569,6 +615,13 @@ func (a *silo) block(reason string, v *verdict) {
 		a.quickUntil = time.Now().Add(a.m.o.QuickFor)
 	}
 	a.schedule()
+}
+
+// cut comes before a stop if the torrent address is wrong. A client that is told
+// to stop says goodbye to its trackers. Without a VPN it cannot.
+func (a *silo) cut() {
+	s := a.lastSpec()
+	a.m.cutVPN(&s)
 }
 
 func (a *silo) fail(reason string) {
@@ -593,7 +646,7 @@ func (a *silo) schedule() {
 	if time.Now().Before(a.quickUntil) {
 		every = min(every, a.m.o.QuickEvery)
 	}
-	a.nextCheck = time.Now().Add(time.Duration(float64(every) * (0.9 + 0.2*rand.Float64())))
+	a.nextCheck = time.Now().Add(around(every))
 }
 
 // --- loading ---
@@ -719,6 +772,7 @@ func (a *silo) bringUp(ctx context.Context) {
 		a.fail("The silo's settings could not be read.")
 		return
 	}
+	a.tried = &s.Spec
 	a.alive()
 	if _, err := a.m.call(ctx, 5*time.Minute, "network", helper.Request{Silo: s.Spec}); err != nil {
 		if !gaveUp() {
@@ -727,6 +781,18 @@ func (a *silo) bringUp(ctx context.Context) {
 		}
 		return
 	}
+	// Asked now, because the gate only lets through the address site that the
+	// helper has now.
+	c, err := a.m.configAt(ctx, 0)
+	if gaveUp() {
+		return
+	}
+	if err != nil {
+		a.noWeb()
+		a.fail("The helper's settings could not be read: " + err.Error() + ".")
+		return
+	}
+	a.gate = c
 	a.alive()
 	if err := a.m.waitVPN(ctx, &s.Spec); err != nil {
 		if !gaveUp() {
@@ -746,7 +812,7 @@ func (a *silo) bringUp(ctx context.Context) {
 		return
 	}
 	a.alive()
-	v := a.m.checkAddresses(ctx, &s.Spec, a.pinned, 5)
+	v := a.m.checkAddresses(ctx, a.gate, &s.Spec, a.pinned, 5, nil)
 	a.alive()
 	if gaveUp() {
 		return
@@ -895,7 +961,24 @@ func (a *silo) full(ctx context.Context) {
 	if !a.healthy(ctx) || ctx.Err() != nil {
 		return
 	}
-	v := a.m.checkAddresses(ctx, &s.Spec, a.pinned, 1)
+	if c, err := a.m.config(ctx); err == nil && echoURL(c) != echoURL(a.gate) {
+		// The gate would refuse the new site, which would look like a dead exit.
+		a.m.event(a.slug, "info", "The site that tells the addresses of the silos was changed. Starting again with the new one.")
+		a.restart(ctx)
+		return
+	}
+	// The same site for the whole check, even if the helper's settings change now.
+	v := a.m.checkAddresses(ctx, a.gate, &s.Spec, a.pinned, 1, func(cut bool, why string) {
+		if !a.torrentsOn {
+			return
+		}
+		a.mark(core.Checking, why) // block tells the person
+		if cut {
+			a.noWeb()
+			a.cut()
+		}
+		a.stopTorrents(0)
+	})
 	if ctx.Err() != nil {
 		return
 	}
@@ -1050,16 +1133,31 @@ func (a *silo) homeChanged(ctx context.Context) {
 	if !a.on {
 		return
 	}
-	a.mu.Lock()
-	t, w := a.st.TorrentIP, a.st.WebIP
-	a.mu.Unlock()
-	home := a.m.home.known()
-	webHome := a.lastSpec().Web.Kind == spec.WebHome
-	if v := (&verdict{torrentBad: t == home, webBad: w == home && !webHome}); home != "" && (v.torrentBad || v.webBad) {
+	if t, w := a.using(a.m.home.known()); t || w {
 		a.noWeb()
-		a.block("The home address changed and is now the one this silo uses.", v)
+		a.block("The home address changed and is now the one this silo uses.", &verdict{torrentBad: t, webBad: w})
+		return
 	}
-	a.full(ctx)
+	// Not all silos at the same moment, and not right after the home lookup.
+	if at := time.Now().Add(random(a.m.o.RecheckSpread)); at.Before(a.nextCheck) {
+		a.nextCheck = at
+	}
+}
+
+// using reports whether the silo's torrents or its website were last seen on an
+// address that they must not use if it is the home address.
+func (a *silo) using(home string) (torrent, web bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if home == "" {
+		return false, false
+	}
+	return a.st.TorrentIP == home, a.st.WebIP == home && a.spec.Web.Kind != spec.WebHome
+}
+
+func (a *silo) usesAddress(home string) bool {
+	t, w := a.using(home)
+	return t || w
 }
 
 // --- commands ---
@@ -1075,7 +1173,7 @@ func (a *silo) stop() error {
 	a.mu.Lock()
 	a.st.Checks, a.st.TorrentIP, a.st.WebIP, a.st.Torrents, a.st.Ratio = []core.Check{}, "", "", 0, 0
 	a.mu.Unlock()
-	a.applied = nil
+	a.applied, a.tried = nil, nil
 	if err != nil {
 		a.downDue = true
 		a.setPhase(core.Failed, "Torrents are stopped, but the rest could not be stopped: "+err.Error()+".")
@@ -1087,17 +1185,29 @@ func (a *silo) stop() error {
 	return nil
 }
 
-func (a *silo) apply(ctx context.Context) {
+// apply restarts the silo if its spec changed. Without force, a silo that is not
+// running and whose spec is the same is left to its timer.
+func (a *silo) apply(ctx context.Context, force bool) {
 	if !a.on {
 		// Keep the copy fresh: stopping and logs use it.
 		a.load(ctx)
 		return
 	}
 	s, err := a.load(ctx)
-	if err == nil && a.phase() == core.Running && a.applied != nil && reflect.DeepEqual(s.Spec, a.applied.Spec) {
-		a.full(ctx) // only rules or names changed
+	if err == nil && a.phase() == core.Running && a.applied != nil && sameSpec(s.Spec, a.applied.Spec) {
+		a.applied = s
+		a.setLimits(ctx, s)
 		return
 	}
+	// Nothing was tried yet: the start that is planned will read everything.
+	if err == nil && !force && (a.tried == nil || sameSpec(s.Spec, *a.tried)) {
+		return
+	}
+	a.restart(ctx)
+}
+
+// restart is not an alarm: torrents stop and come back through the full checks.
+func (a *silo) restart(ctx context.Context) {
 	a.noWeb()
 	announce := a.mark(core.Starting, "")
 	if !a.stopTorrents(0) {
@@ -1106,6 +1216,53 @@ func (a *silo) apply(ctx context.Context) {
 	a.mark(core.Starting, "")
 	announce()
 	a.bringUp(ctx)
+}
+
+// limits reads only the speed limits again. Any other change waits for Apply.
+func (a *silo) limits(ctx context.Context) {
+	if a.phase() != core.Running || a.applied == nil {
+		return // the next start reads them
+	}
+	lctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	s, err := a.m.store.GetSilo(lctx, a.slug)
+	if err != nil {
+		a.m.event(a.slug, "warn", "The speed limits could not be read.")
+		return
+	}
+	a.applied.Limits = s.Limits
+	a.setLimits(ctx, a.applied)
+}
+
+// setLimits makes qBittorrent obey the speed limits. They are about comfort, not
+// safety, so a failure is only a warning; the next round tries again. They must
+// not hold up a check for long, so a client that hangs gets little time.
+func (a *silo) setLimits(ctx context.Context, s *core.Silo) {
+	q, err := a.client(s)
+	if err == nil {
+		lctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		err = q.SetLimits(lctx, s.Limits.Down, s.Limits.Up)
+	}
+	if err != nil && ctx.Err() == nil {
+		a.m.event(a.slug, "warn", "The speed limits could not be set: "+helper.Redact(err.Error())+".")
+	}
+}
+
+// sameSpec takes an empty list and a missing one as the same.
+func sameSpec(a, b spec.Silo) bool {
+	for _, s := range []*spec.Silo{&a, &b} {
+		if len(s.Domains) == 0 {
+			s.Domains = nil
+		}
+		if len(s.Storage) == 0 {
+			s.Storage = nil
+		}
+		if len(s.VPN) == 0 {
+			s.VPN = nil
+		}
+	}
+	return reflect.DeepEqual(a, b)
 }
 
 func (a *silo) delete() error {
@@ -1159,14 +1316,14 @@ func (a *silo) accept(ctx context.Context) error {
 	if _, err := a.load(ctx); err != nil {
 		return err
 	}
-	home, err := a.m.home.get(ctx, a.m.o.HomeFresh)
+	home, err := a.m.home.since(ctx, time.Now())
 	if err != nil {
-		return errors.New("the home address is not known, so the new address cannot be compared with it")
+		return errors.New("the home address is not known, so the new address cannot be compared with it: " + helper.Redact(err.Error()))
 	}
 	if web == home && a.lastSpec().Web.Kind != spec.WebHome {
 		return errors.New("this is your home address")
 	}
-	others, err := a.m.book.claim(ctx, a.slug, []string{web}, nil)
+	others, err := a.m.book.claim(ctx, a.slug, home, []string{web}, nil, nil)
 	if err != nil {
 		return err
 	}

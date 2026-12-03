@@ -10,7 +10,6 @@ import (
 
 	"tim/internal/core"
 	"tim/internal/helper"
-	"tim/internal/spec"
 )
 
 // plugTest: see Manager.PlugTest. A leak that was proven keeps the silo blocked
@@ -130,11 +129,11 @@ func (a *silo) plugSteps(ctx context.Context, s *core.Silo, ds *[]core.Check) (e
 			add(name, true, fmt.Sprintf("%s (%d attempts).", good, r.Probe.Tried))
 		}
 	}
-	dead := func(name, what string, ask func(context.Context, *spec.Silo) (string, error)) {
+	dead := func(name, what string, ask asker) {
 		if ctx.Err() != nil {
 			return
 		}
-		ip, err := ask(ctx, &s.Spec)
+		ip, err := ask(ctx, a.gate, &s.Spec)
 		var g *gateError
 		var ans *answerError
 		switch {
@@ -168,7 +167,7 @@ func (a *silo) plugSteps(ctx context.Context, s *core.Silo, ds *[]core.Check) (e
 	}
 	probe("probe_tunnel_down", "torrent", "Nothing gets out with the VPN off")
 	dead("torrent_exit_dead", "torrent exit", a.m.torrentAddress)
-	if s.Spec.Web.Kind == spec.WebVPN || s.Spec.Web.Kind == spec.WebProxy && s.Spec.Web.ViaVPN {
+	if !s.Spec.WebDirect() {
 		dead("web_exit_dead", "web exit", a.m.webAddress)
 	}
 	// A VPN that came back by itself would make the results above worthless.

@@ -41,6 +41,9 @@ services:
       TIM_GID: ${TIM_GID:-911}
       # The one silo that may use your home address for its website. Empty = none.
       TIM_HOME_SILO: ${TIM_HOME_SILO:-}
+      # The site every silo asks "what is my address?". Empty = the built-in one.
+      # It must not be the site in TIM_HOME_ECHO_HOST.
+      TIM_ECHO_HOST: ${TIM_ECHO_HOST:-}
       TZ: ${TZ:-Etc/UTC}
       # Leave these empty to use the versions the helper was tested with.
       TIM_IMAGE_GLUETUN: ${TIM_IMAGE_GLUETUN:-}
@@ -90,6 +93,11 @@ services:
       TIM_LISTEN_ALIAS: tim-page
       TIM_CORE_ALIAS: tim
       TIM_HOME_IP: ${TIM_HOME_IP:-}
+      # A different site for the home address, so that no site sees both.
+      TIM_HOME_ECHO_HOST: ${TIM_HOME_ECHO_HOST:-}
+      # TIM reads Prowlarr's key from this folder and then sets Prowlarr up.
+      TIM_PROWLARR_DIR: /prowlarr
+      TIM_PROWLARR_URL: http://prowlarr:9696
       TIM_ALLOWED_HOSTS: ${TIM_ALLOWED_HOSTS:-}
       TIM_TRUSTED_PROXY: ${TIM_TRUSTED_PROXY:-}
       TIM_SECURE_COOKIE: ${TIM_SECURE_COOKIE:-}
@@ -100,6 +108,15 @@ services:
         source: ${TIM_HOME}/data
         target: /data
         bind: { create_host_path: false }
+      - type: bind
+        source: ${TIM_HOME}/prowlarr
+        target: /prowlarr
+        read_only: true
+        bind: { create_host_path: false }
+    dns_search: ["."]
+    # Docker never asks your home's name server for a name without a dot. Without
+    # this line it would ask for "prowlarr" while Prowlarr is stopped.
+    dns_opt: ["ndots:1"]
     networks:
       tim-core:
         aliases: [tim, tim-controller]
@@ -117,7 +134,7 @@ services:
   # Finds releases on your trackers. Only on tim-core, which has no internet:
   # it can leave only through a silo's proxy (the controller, port 8422).
   prowlarr:
-    image: ${PROWLARR_IMAGE:-lscr.io/linuxserver/prowlarr:3.1.0.5799-ls170}
+    image: ${PROWLARR_IMAGE:-ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls170}
     container_name: tim-prowlarr
     restart: unless-stopped
     cap_drop: [ALL]
@@ -131,11 +148,14 @@ services:
       PGID: ${TIM_GID:-911}
       UMASK: "022"
       TZ: ${TZ:-Etc/UTC}
+      PROWLARR__LOG__ANALYTICSENABLED: "false"
     volumes:
       - type: bind
         source: ${TIM_HOME}/prowlarr
         target: /config
         bind: { create_host_path: false }
+    # Your home network's own domain is never added to a tracker's name.
+    dns_search: ["."]
     networks:
       tim-core:
         aliases: [prowlarr]
@@ -152,7 +172,11 @@ services:
     image: ${SOCAT_IMAGE:-alpine/socat:1.8.1.3}
     container_name: tim-prowlarr-page
     restart: unless-stopped
-    command: ["TCP-LISTEN:9696,fork,reuseaddr", "TCP:prowlarr:9696"]
+    command: ["TCP-LISTEN:9696,fork,reuseaddr", "TCP:prowlarr.:9696"]
+    # While Prowlarr is stopped, Docker would ask your home's name server for
+    # "prowlarr". With these two lines every such question ends inside here.
+    dns: ["127.0.0.1"]
+    dns_search: ["."]
     user: "65534:65534"
     read_only: true
     cap_drop: [ALL]

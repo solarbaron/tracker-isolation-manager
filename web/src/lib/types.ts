@@ -28,6 +28,12 @@ export interface Cross {
   library: Record<string, string[]>;
 }
 
+/** KiB per second. 0 = no limit. */
+export interface Limits {
+  down_kib: number;
+  up_kib: number;
+}
+
 export interface WebExit {
   kind: WebKind;
   proxy_url: string;
@@ -49,6 +55,7 @@ export interface Silo {
   indexers: number[];
   rules: Rules;
   cross: Cross;
+  limits: Limits;
   pinned_web_ip: string;
 }
 
@@ -63,6 +70,8 @@ export interface SiloInput {
   storage: string[];
   rules: Rules;
   indexers: number[];
+  /** Left out = stays as it is. */
+  limits?: Limits;
 }
 
 export interface Part {
@@ -157,16 +166,72 @@ export interface ArrApp {
   url: string;
   has_key: boolean;
 }
+export interface ArrProwlarr {
+  url: string;
+  has_key: boolean;
+  /** TIM looks after it by itself. */
+  auto: boolean;
+  /** TIM could do that. False with an old compose.yml. */
+  can_auto: boolean;
+}
 export interface Arr {
-  prowlarr: { url: string; has_key: boolean };
+  prowlarr: ArrProwlarr;
   apps: ArrApp[];
 }
-export interface Indexer {
+/** The Prowlarr that TIM sets up by itself. */
+export interface ProwlarrStatus {
+  auto: boolean;
+  ready: boolean;
+  problem: string;
+  page_user: string;
+  page_pass: string;
+  own_login: boolean;
+}
+
+/** A tracker inside Prowlarr. slug is "" if no silo has it. */
+export interface Tracker {
   id: number;
   name: string;
+  slug: string;
+  definition: string;
+  url: string;
   enabled: boolean;
-  host: string;
+  problem: string;
+  /** It is off, and TIM turns it on when its silo runs. */
+  waiting: boolean;
 }
+/** A kind of tracker Prowlarr knows. */
+export interface Definition {
+  id: string;
+  name: string;
+  privacy: string;
+  language: string;
+  description: string;
+  urls: string[];
+}
+export interface Field {
+  name: string;
+  label: string;
+  help: string;
+  type: string;
+  advanced: boolean;
+  secret: boolean;
+  value: unknown;
+  options: { value: unknown; name: string }[];
+}
+export interface NewTracker {
+  definition: string;
+  name: string;
+  url: string;
+  fields: Record<string, unknown>;
+}
+export interface Added {
+  tracker: Tracker;
+  findings: Finding[];
+  enabled: boolean;
+  note: string;
+}
+
 export interface Finding {
   level: string;
   where: string;

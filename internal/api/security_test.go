@@ -13,7 +13,7 @@ import (
 
 // fill turns a route pattern into an address.
 func fill(p string) string {
-	return strings.NewReplacer("{slug}", "alpha", "{hash}", strings.Repeat("a", 40), "{action}", "start").Replace(p)
+	return strings.NewReplacer("{slug}", "alpha", "{hash}", strings.Repeat("a", 40), "{action}", "start", "{id}", "7").Replace(p)
 }
 
 func TestRoutesMatchContract(t *testing.T) {

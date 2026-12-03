@@ -172,25 +172,31 @@ type fakeSilo struct {
 	q                *fakeQbit
 	tRead, wRead     bool // addresses were read since torrents were last off
 	stops            int
+	asks             []string          // questions, by gate port
+	sites            []string          // the sites that were asked for
+	echo             string            // the address site that the gate was started with
+	onAsk            func(port string) // runs first, outside the lock
 }
 
 type world struct {
-	t     *testing.T
-	mu    sync.Mutex
-	home  string
-	homeE error
-	silos map[string]*fakeSilo
-	calls []string
-	srv   map[string]*httptest.Server
-	store *memStore
-	gone  bool // the helper does not answer
-	now   time.Time
-	bad   []string // safety rules that were broken
-	parts []string // Part of each probe call
+	t        *testing.T
+	mu       sync.Mutex
+	home     string
+	homeE    error
+	echo     string // the address site in the helper's settings
+	silos    map[string]*fakeSilo
+	calls    []string
+	srv      map[string]*httptest.Server
+	store    *memStore
+	gone     bool // the helper does not answer
+	noConfig bool // it does not tell its settings
+	now      time.Time
+	bad      []string // safety rules that were broken
+	parts    []string // Part of each probe call
 }
 
 func newWorld(t *testing.T) *world {
-	w := &world{t: t, home: "10.9.9.9", silos: map[string]*fakeSilo{}, srv: map[string]*httptest.Server{}, store: newStore(), now: time.Unix(1000, 0)}
+	w := &world{t: t, home: "10.9.9.9", echo: "echo.example", silos: map[string]*fakeSilo{}, srv: map[string]*httptest.Server{}, store: newStore(), now: time.Unix(1000, 0)}
 	t.Cleanup(func() {
 		w.mu.Lock()
 		srv := slices.Collect(maps.Values(w.srv))
@@ -250,10 +256,10 @@ func (w *world) Call(ctx context.Context, action string, r helper.Request) (*hel
 	if action == "config" {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		if w.gone {
+		if w.gone || w.noConfig {
 			return nil, errors.New("the helper did not answer")
 		}
-		return &helper.Response{Config: &helper.PublicConfig{Storage: map[string]string{"tank": "/tank", "music": "/music"}, EchoHost: "echo.example", TestMode: true}}, nil
+		return &helper.Response{Config: &helper.PublicConfig{Storage: map[string]string{"tank": "/tank", "music": "/music"}, EchoHost: w.echo, TestMode: true}}, nil
 	}
 	slug := r.Silo.Slug
 	w.mu.Lock()
@@ -321,6 +327,7 @@ func (w *world) Call(ctx context.Context, action string, r helper.Request) (*hel
 		}
 		set("vpn", "running")
 		set("gate", "running")
+		f.echo = w.echo
 		f.tRead, f.wRead = false, false
 	case "torrent-start":
 		if f.stops != stops {
@@ -411,6 +418,16 @@ func (w *world) Dial(ctx context.Context, _, addr string) (net.Conn, error) {
 }
 
 func (w *world) serve(rw http.ResponseWriter, r *http.Request, slug string, f *fakeSilo, port string) {
+	if port == "3128" || port == "3130" {
+		w.mu.Lock()
+		f.asks = append(f.asks, port)
+		f.sites = append(f.sites, r.URL.Host)
+		on := f.onAsk
+		w.mu.Unlock()
+		if on != nil {
+			on(port)
+		}
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	sp := testSpec(slug)
@@ -423,7 +440,8 @@ func (w *world) serve(rw http.ResponseWriter, r *http.Request, slug string, f *f
 		if port == "3128" && r.Header.Get("Proxy-Authorization") != "" {
 			w.breach("%s: the key was sent to the browser port", slug)
 		}
-		if r.URL.String() != "http://echo.example/ip" {
+		// The web port lets every site through.
+		if site := r.URL.Host; r.URL.String() != "http://"+site+"/ip" || site != f.echo && (port == "3130" || site != w.echo) {
 			http.Error(rw, "wrong site "+r.URL.String(), 403)
 			return
 		}
@@ -466,6 +484,13 @@ func (w *world) serve(rw http.ResponseWriter, r *http.Request, slug string, f *f
 	}
 }
 
+// asked counts the questions about a silo's addresses.
+func (w *world) asked(slug string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.silos[slug].asks)
+}
+
 // --- a torrent client ---
 
 type fakeQbit struct {
@@ -478,6 +503,9 @@ type fakeQbit struct {
 	err      map[string]error
 	paused   []string
 	sets     int
+	limits   core.Limits
+	limited  int                   // calls of SetLimits
+	onLimits func(context.Context) // runs first, outside the lock
 }
 
 func newQbit() *fakeQbit {
@@ -538,6 +566,22 @@ func (q *fakeQbit) SetPort(_ context.Context, p int) error {
 	q.prefs["listen_port"] = float64(p)
 	return q.err["port"]
 }
+func (q *fakeQbit) SetLimits(ctx context.Context, down, up int64) error {
+	q.mu.Lock()
+	on := q.onLimits
+	q.mu.Unlock()
+	if on != nil {
+		on(ctx)
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if err := q.err["limits"]; err != nil {
+		return err
+	}
+	q.limits = core.Limits{Down: down, Up: up}
+	q.limited++
+	return nil
+}
 func (q *fakeQbit) Transfer(context.Context) (Transfer, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -568,7 +612,8 @@ func (w *world) options() Options {
 		WatchEvery: 10 * time.Millisecond, CheckEvery: 40 * time.Millisecond, QuickEvery: 20 * time.Millisecond, QuickFor: 100 * time.Millisecond,
 		VPNWait: 300 * time.Millisecond, VPNPoll: 5 * time.Millisecond, QbitWait: 100 * time.Millisecond, StopRetry: 5 * time.Millisecond, Patience: 100 * time.Millisecond,
 		StartGrace: 50 * time.Millisecond, PlugWait: 5 * time.Millisecond, HTTPTimeout: 2 * time.Second,
-		HomeEvery: 20 * time.Millisecond, HomeFresh: 5 * time.Millisecond, HomeMaxAge: 60 * time.Millisecond, ShutdownStop: time.Second,
+		HomeEvery: 20 * time.Millisecond, HomeMaxAge: 60 * time.Millisecond, ShutdownStop: time.Second,
+		HomeGap: -1, AskGap: -1, StartSpread: -1, RecheckSpread: -1,
 	}
 }
 

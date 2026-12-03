@@ -2,11 +2,8 @@
 # Starts or stops a pretend internet: two VPN exits, two trackers, one
 # "what is my address" site. Everything is named timt-*.
 set -eu
-D=${LAB_DIR:?}; GW=172.17.0.1
-# Never touch a real install: it uses the same names.
-if [ -n "$(docker ps -aq --filter label=com.docker.compose.project=tim)" ]; then
-  echo "A real TIM is installed on this computer. The tests will not run here." >&2; exit 1
-fi
+D=${LAB_DIR:?}
+. "$(dirname "$0")/common.sh"
 down() {
   docker ps -aq --filter name=^timt- --filter name=^tim- | xargs -r docker rm -f >/dev/null
   docker network ls -q --filter name=^timt- --filter name=^tim- | xargs -r docker network rm >/dev/null || true

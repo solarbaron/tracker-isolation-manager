@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -89,6 +90,9 @@ func browserWorld(t *testing.T) (*world, *container, string) {
 	})
 	w.want(200, "POST", "/api/silos", input("alpha", "a.example.org"))
 	w.want(200, "POST", "/api/silos", input("beta", "b.example.org"))
+	for _, slug := range []string{"alpha", "beta"} {
+		w.man.states[slug] = core.State{Phase: core.Running, Parts: map[string]helper.PartState{"browser": {State: "running"}}}
+	}
 	return w, c, w.ticket("alpha")
 }
 
@@ -145,6 +149,30 @@ func TestBrowserView(t *testing.T) {
 	}
 	if rec := w.do("GET", strings.TrimSuffix(path, "/"), nil); rec.Code != 302 || rec.Header().Get("Location") != path {
 		t.Error(rec.Code, rec.Header())
+	}
+}
+
+// The name of a browser that is off must never reach the home network's DNS.
+func TestBrowserThatIsOffIsNotLookedUp(t *testing.T) {
+	asked := 0
+	w := newWorld(t, func(d *Deps) {
+		d.BrowserURL = func(string) *url.URL { asked++; return &url.URL{Scheme: "http", Host: "127.0.0.1:1"} }
+	})
+	w.want(200, "POST", "/api/silos", input("alpha", "a.example.org"))
+	path := w.ticket("alpha")
+	for name, st := range map[string]core.State{
+		"stopped silo":    {Phase: core.Stopped},
+		"no browser":      {Phase: core.Running},
+		"browser stopped": {Phase: core.Running, Parts: map[string]helper.PartState{"browser": {State: "exited"}}},
+	} {
+		w.man.states["alpha"] = st
+		if rec := w.do("GET", path, nil, inside); rec.Code != 502 || !strings.Contains(rec.Body.String(), "Start it") || asked != 0 {
+			t.Errorf("%s: %d %s, asked %d times", name, rec.Code, rec.Body, asked)
+		}
+	}
+	w.man.states["alpha"] = core.State{Phase: core.Running, Parts: map[string]helper.PartState{"browser": {State: "running"}}}
+	if w.do("GET", path, nil, inside); asked != 1 {
+		t.Errorf("a running browser was asked %d times", asked)
 	}
 }
 
@@ -349,5 +377,18 @@ func TestBrowserURLIsFixed(t *testing.T) {
 	s := New(Deps{})
 	if u := s.d.BrowserURL("alpha"); u.String() != "http://tim-alpha-browser:5800" {
 		t.Error(u)
+	}
+}
+
+func TestBrowserNameEndsWithADot(t *testing.T) {
+	old := net.DefaultResolver
+	defer func() { net.DefaultResolver = old }()
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("no DNS in this test")
+	}}
+	_, err := (&http.Client{Transport: browserTransport}).Get("http://tim-alpha-browser:5800/")
+	var d *net.DNSError
+	if !errors.As(err, &d) || d.Name != "tim-alpha-browser." {
+		t.Error(err)
 	}
 }

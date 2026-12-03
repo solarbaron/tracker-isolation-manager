@@ -35,9 +35,20 @@ func (p *Prowlarr) Indexers(ctx context.Context) ([]Indexer, error) {
 	l, err := p.list(ctx, pIndexer)
 	out := []Indexer{}
 	for _, o := range l {
-		out = append(out, Indexer{o.id(), o.str("name"), o.flag("enable"), indexerHost(o)})
+		out = append(out, Indexer{o.id(), o.name(), o.flag("enable"), clip(indexerHost(o), maxText)})
 	}
 	return out, err
+}
+
+// Indexers are all trackers in Prowlarr.
+func Indexers(ctx context.Context, cfg Config) ([]Indexer, error) {
+	return cfg.prowlarr().Indexers(ctx)
+}
+
+// Reachable tells whether Prowlarr answers and accepts the key.
+func Reachable(ctx context.Context, cfg Config) error {
+	_, err := cfg.prowlarr().Version(ctx)
+	return err
 }
 
 func (p *Prowlarr) Version(ctx context.Context) (string, error) {
@@ -47,13 +58,7 @@ func (p *Prowlarr) Version(ctx context.Context) (string, error) {
 }
 
 // indexerHost: the chosen site address, or else the first one known.
-func indexerHost(o obj) string {
-	raw := o.fieldStr("baseUrl")
-	if l, _ := o["indexerUrls"].([]any); raw == "" && len(l) > 0 {
-		raw, _ = l[0].(string)
-	}
-	return hostOf(raw)
-}
+func indexerHost(o obj) string { return hostOf(baseURL(o)) }
 
 func hostOf(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
@@ -64,8 +69,8 @@ func hostOf(raw string) string {
 }
 
 func (p *Prowlarr) load(ctx context.Context) (*prowlState, error) {
-	s := &prowlState{tags: map[string]int{}}
-	tags, err := p.list(ctx, pTag)
+	s, r := &prowlState{tags: map[string]int{}}, newRoom() // one room for all of it
+	tags, err := p.listIn(ctx, r, pTag)
 	if err != nil {
 		return nil, err
 	}
@@ -73,11 +78,17 @@ func (p *Prowlarr) load(ctx context.Context) (*prowlState, error) {
 		s.tags[strings.ToLower(t.str("label"))] = t.id()
 	}
 	for path, to := range map[string]*[]obj{pIndexer: &s.indexers, pProxy: &s.proxies, pApp: &s.apps, pClient: &s.clients} {
-		if *to, err = p.list(ctx, path); err != nil {
+		if *to, err = p.listIn(ctx, r, path); err != nil {
 			return nil, err
 		}
 	}
-	return s, p.call(ctx, "GET", pHost, nil, &s.host)
+	if err = p.callIn(ctx, r, "GET", pHost, nil, &s.host); err == nil && s.host == nil {
+		err = p.unreadable()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 type prowlState struct {

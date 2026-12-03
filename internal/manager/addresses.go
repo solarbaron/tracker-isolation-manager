@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -17,6 +19,7 @@ import (
 	"tim/internal/core"
 	"tim/internal/gate"
 	"tim/internal/helper"
+	"tim/internal/netname"
 	"tim/internal/spec"
 )
 
@@ -41,8 +44,10 @@ func (m *Manager) dial(ctx context.Context, network, addr string) (net.Conn, err
 		return m.o.Dial(ctx, network, addr)
 	}
 	// Exits carry IPv4 only, so everything is compared as IPv4.
-	return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp4", addr)
+	return netname.Dial(&m.dialer)(ctx, "tcp4", addr)
 }
+
+const defaultHomeEcho = "checkip.amazonaws.com"
 
 func echoURL(c *helper.PublicConfig) string {
 	if c.TestMode {
@@ -51,12 +56,54 @@ func echoURL(c *helper.PublicConfig) string {
 	return "https://" + c.EchoHost + "/"
 }
 
-// askAddress asks the echo site which address it sees. proxy nil = directly.
-// A new connection every time: an old one could still use an earlier address.
-func (m *Manager) askAddress(ctx context.Context, proxy *url.URL) (string, error) {
-	c, err := m.config(ctx)
+// homeURL is a site of its own, so that no site sees both the home address and
+// the silos' exits.
+func (m *Manager) homeURL(c *helper.PublicConfig) string {
+	switch h := strings.TrimSpace(m.o.HomeEcho); {
+	case h != "" && c.TestMode:
+		return "http://" + h + "/ip"
+	case h != "":
+		return "https://" + h + "/"
+	case c.TestMode:
+		return echoURL(c)
+	}
+	return "https://" + defaultHomeEcho + "/"
+}
+
+// oneSite is an error if the home address would be asked at the silos' site. That
+// site would then see the home address and all exits.
+func (m *Manager) oneSite(c *helper.PublicConfig) error {
+	if c.TestMode || m.o.HomeIP != "" {
+		return nil
+	}
+	a, b := hostOf(m.homeURL(c)), hostOf(echoURL(c))
+	if a != b {
+		return nil
+	}
+	return fmt.Errorf("the home address and the addresses of the silos would be asked at the same site (%s), and no site may see both; set TIM_HOME_ECHO_HOST or TIM_ECHO_HOST in .env to another site", b)
+}
+
+func hostOf(site string) string {
+	u, err := url.Parse(site)
 	if err != nil {
-		return "", err
+		return site // no such site can be asked anyway
+	}
+	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+}
+
+// askAddress asks a site which address it sees. proxy nil = directly, which is
+// only for the home address. c names the site; nil = what the helper says now.
+// A new connection every time: an old one could still use an earlier address.
+func (m *Manager) askAddress(ctx context.Context, c *helper.PublicConfig, proxy *url.URL) (string, error) {
+	if c == nil {
+		var err error
+		if c, err = m.config(ctx); err != nil {
+			return "", err
+		}
+	}
+	site := echoURL(c)
+	if proxy == nil {
+		site = m.homeURL(c)
 	}
 	tr := &http.Transport{DialContext: m.dial, DisableKeepAlives: true,
 		OnProxyConnectResponse: func(_ context.Context, _ *url.URL, _ *http.Request, r *http.Response) error {
@@ -70,9 +117,9 @@ func (m *Manager) askAddress(ctx context.Context, proxy *url.URL) (string, error
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.o.HTTPTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, echoURL(c), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, site, nil)
 	if err != nil {
-		return "", err
+		return "", errors.New("the name of the address site is not valid")
 	}
 	hc := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := hc.Do(req)
@@ -89,7 +136,7 @@ func (m *Manager) askAddress(ctx context.Context, proxy *url.URL) (string, error
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		if req.URL.Scheme == "https" { // inside the tunnel, so not the gate's answer
+		if req.URL.Scheme == "https" || proxy == nil { // not the gate's answer
 			return "", &answerError{fmt.Sprintf("the address site answered %d", resp.StatusCode)}
 		}
 		return "", &gateError{resp.StatusCode}
@@ -113,21 +160,24 @@ func (m *Manager) askAddress(ctx context.Context, proxy *url.URL) (string, error
 	return ip.String(), nil
 }
 
-func (m *Manager) torrentAddress(ctx context.Context, s *spec.Silo) (string, error) {
-	return m.askAddress(ctx, gate.ProxyURL(s.GateName(), gate.PortVPN, s.GateKey))
+// asker asks for one of the two addresses of a silo.
+type asker func(context.Context, *helper.PublicConfig, *spec.Silo) (string, error)
+
+func (m *Manager) torrentAddress(ctx context.Context, c *helper.PublicConfig, s *spec.Silo) (string, error) {
+	return m.askAddress(ctx, c, gate.ProxyURL(s.GateName(), gate.PortVPN, s.GateKey))
 }
 
-func (m *Manager) webAddress(ctx context.Context, s *spec.Silo) (string, error) {
-	return m.askAddress(ctx, &url.URL{Scheme: "http", Host: net.JoinHostPort(s.GateName(), gate.PortBrowse)})
+func (m *Manager) webAddress(ctx context.Context, c *helper.PublicConfig, s *spec.Silo) (string, error) {
+	return m.askAddress(ctx, c, &url.URL{Scheme: "http", Host: net.JoinHostPort(s.GateName(), gate.PortBrowse)})
 }
 
 // askTwice forgives the address site one bad answer. A gate that says the exit
 // is down is believed at once, and so is any address.
-func (m *Manager) askTwice(ctx context.Context, s *spec.Silo, ask func(context.Context, *spec.Silo) (string, error)) (string, error) {
-	ip, err := ask(ctx, s)
+func (m *Manager) askTwice(ctx context.Context, c *helper.PublicConfig, s *spec.Silo, ask asker) (string, error) {
+	ip, err := ask(ctx, c, s)
 	var bad *answerError
 	if errors.As(err, &bad) && sleep(ctx, m.o.VPNPoll) {
-		return ask(ctx, s)
+		return ask(ctx, c, s)
 	}
 	return ip, err
 }
@@ -137,10 +187,14 @@ type home struct {
 	m   *Manager
 	sem chan struct{} // one lookup at a time, and waiting for it can be cancelled
 
-	mu  sync.Mutex
-	ip  string
-	at  time.Time // last success
-	err error
+	mu    sync.Mutex
+	ip    string
+	at    time.Time // when the lookup that found it began
+	asked time.Time // last time the site was asked, or has answered
+
+	// The last lookup that failed.
+	failErr            error
+	failBegin, failEnd time.Time
 }
 
 func newHome(m *Manager) *home { return &home{m: m, sem: make(chan struct{}, 1)} }
@@ -157,10 +211,37 @@ func (h *home) cached(maxAge time.Duration) (string, bool) {
 	return h.ip, h.ip != "" && time.Since(h.at) < maxAge
 }
 
-// get returns the home address, looking it up if it is older than fresh. If the
-// lookup fails, a value younger than HomeMaxAge still counts.
-func (h *home) get(ctx context.Context, fresh time.Duration) (string, error) {
-	if ip, ok := h.cached(fresh); ok {
+// after returns the home address if the lookup began at t or later.
+func (h *home) after(t time.Time) (string, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.ip, h.ip != "" && !h.at.Before(t)
+}
+
+// failed returns the error of a lookup that began at t or later and ended after
+// the caller came.
+func (h *home) failed(t, came time.Time) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.failBegin.Before(t) || h.failEnd.Before(came) {
+		return nil
+	}
+	return h.failErr
+}
+
+// get returns the home address, looking it up if it is older than maxAge.
+func (h *home) get(ctx context.Context, maxAge time.Duration) (string, error) {
+	return h.since(ctx, time.Now().Add(-maxAge))
+}
+
+// since returns a home address that was looked up at t or later. An older one
+// never counts, also not if the lookup fails.
+func (h *home) since(ctx context.Context, t time.Time) (string, error) {
+	if err := h.allowed(ctx); err != nil {
+		return "", err
+	}
+	came := time.Now()
+	if ip, ok := h.after(t); ok {
 		return ip, nil
 	}
 	select {
@@ -169,27 +250,76 @@ func (h *home) get(ctx context.Context, fresh time.Duration) (string, error) {
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
-	if ip, ok := h.cached(fresh); ok { // someone else just did it
+	if ip, ok := h.after(t); ok { // someone else just did it
 		return ip, nil
 	}
+	// Or tried to. If everyone who waited tried again, one after the other, the
+	// last silo's torrents would run on for minutes.
+	if err := h.failed(t, came); err != nil {
+		return "", err
+	}
+	h.mark()
+	begin := time.Now()
 	ip, err := h.look(ctx)
+	h.mark()
 	if err != nil {
-		if ip, ok := h.cached(h.m.o.HomeMaxAge); ok {
-			return ip, nil
+		if ctx.Err() == nil { // else this caller left, which says nothing about the site
+			h.mu.Lock()
+			h.failErr, h.failBegin, h.failEnd = err, begin, time.Now()
+			h.mu.Unlock()
 		}
 		return "", err
 	}
 	h.mu.Lock()
 	old := h.ip
-	h.ip, h.at = ip, time.Now()
+	h.ip, h.at = ip, begin
 	h.mu.Unlock()
 	if old != "" && old != ip {
 		h.m.event("", "warn", "The home address changed. Checking every silo against it.")
 		for _, a := range h.m.all() {
 			a.send(cmdHome)
+			if a.usesAddress(ip) {
+				a.interrupt() // whatever it is doing can wait
+			}
 		}
 	}
 	return ip, nil
+}
+
+func (h *home) mark() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.asked = time.Now()
+}
+
+// gap waits until the last home lookup is a few seconds ago.
+func (h *home) gap(ctx context.Context) {
+	h.mu.Lock()
+	ago := time.Since(h.asked)
+	h.mu.Unlock()
+	if d := h.m.homeGap() - ago; d > 0 {
+		sleep(ctx, d)
+	}
+}
+
+func (m *Manager) homeGap() time.Duration {
+	if m.o.HomeIP != "" {
+		return 0 // nobody is ever asked
+	}
+	return m.o.HomeGap/2 + random(m.o.HomeGap)
+}
+
+// allowed must pass even if the address is known: with one site for both, the
+// stored address has to count as unknown too.
+func (h *home) allowed(ctx context.Context) error {
+	if h.m.o.HomeIP != "" || h.m.o.HomeLookup != nil {
+		return nil // no site is asked
+	}
+	c, err := h.m.config(ctx)
+	if err != nil {
+		return err
+	}
+	return h.m.oneSite(c)
 }
 
 func (h *home) look(ctx context.Context) (string, error) {
@@ -199,7 +329,7 @@ func (h *home) look(ctx context.Context) (string, error) {
 	case h.m.o.HomeLookup != nil:
 		return h.m.o.HomeLookup(ctx)
 	}
-	return h.m.askAddress(ctx, nil)
+	return h.m.askAddress(ctx, nil, nil)
 }
 
 // book remembers which silo was last seen on which address. One lock covers
@@ -212,6 +342,10 @@ func (h *home) look(ctx context.Context) (string, error) {
 // address stays reserved for AddressMemory (30 days) after the silo was last
 // seen on it, across controller restarts, or until that silo is deleted. A
 // silo's pinned web address is always reserved.
+//
+// Being in the book does not make an address a known exit. For that it must have
+// been compared with a home address that was looked up after the address was
+// read, and differ from it. See surely.
 type book struct {
 	m      *Manager
 	mu     sync.Mutex
@@ -222,6 +356,13 @@ type book struct {
 type owner struct {
 	Slug string    `json:"slug"`
 	At   time.Time `json:"at"`
+	// It was compared with the home address, and it is not the home address. Not
+	// set by versions up to 0.1.1, so what they took stays reserved but is not
+	// trusted as an exit.
+	Compared bool `json:"compared,omitempty"`
+	// Torrents used it while the home address was not known. It is an exit or the
+	// home address, so it is dropped if it turns out to be the home address.
+	Unsure bool `json:"unsure,omitempty"`
 }
 
 const bookKey = "manager.addresses"
@@ -254,44 +395,61 @@ func (b *book) load(ctx context.Context) error {
 	return nil
 }
 
-// claim takes those of mine that are free, and names the other silo for every
-// address, of mine and of compare, that is not. An error means nothing is
-// certain and the check has failed.
-func (b *book) claim(ctx context.Context, slug string, mine, compare []string) (map[string]string, error) {
+// claim takes those of mine and of used that are free, and names the other silo
+// for every address, of those and of compare, that is not. mine were compared
+// with home. used were not: they are only reserved. home is "" if it is not known.
+// An error means nothing is certain and the check has failed.
+func (b *book) claim(ctx context.Context, slug, home string, mine, used, compare []string) (map[string]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	taken, err := b.conflicts(ctx, slug, slices.Concat(mine, compare))
-	if err != nil {
+	if err := b.load(ctx); err != nil {
 		return nil, err
 	}
-	now, dirty, undo := time.Now(), false, map[string]owner{}
+	before, dirty := maps.Clone(b.owner), false
+	if b.owner[home].Unsure {
+		delete(b.owner, home)
+		dirty = true
+	}
+	// It is the home address now, so it can no longer be anyone's known exit.
+	if o := b.owner[home]; o.Compared {
+		o.Compared = false
+		b.owner[home], dirty = o, true
+	}
+	taken, err := b.conflicts(ctx, slug, slices.Concat(mine, used, compare))
+	if err != nil {
+		b.owner = before
+		return nil, err
+	}
+	now := time.Now()
+	take := func(ip string, o owner) {
+		old := b.owner[ip]
+		dirty = dirty || old.Slug != o.Slug || old.Compared != o.Compared || old.Unsure != o.Unsure || now.Sub(old.At) > time.Hour
+		b.owner[ip] = o
+	}
 	for _, ip := range mine {
+		if taken[ip] == "" {
+			take(ip, owner{Slug: slug, At: now, Compared: ip != home})
+		}
+	}
+	for _, ip := range used {
 		if taken[ip] != "" {
 			continue
 		}
-		old, had := b.owner[ip]
-		if !had || old.Slug != slug || now.Sub(old.At) > time.Hour {
-			dirty = true
+		o := b.owner[ip]
+		if o.Slug != slug || now.Sub(o.At) > b.m.o.AddressMemory {
+			o = owner{Slug: slug, Unsure: true}
 		}
-		if _, seen := undo[ip]; !seen {
-			undo[ip] = old
-		}
-		b.owner[ip] = owner{slug, now}
+		o.At = now
+		take(ip, o)
 	}
 	if !dirty {
 		return taken, nil
 	}
 	// Unsaved knowledge would be lost at a restart, and with it the protection.
 	if err := b.m.store.PutSetting(ctx, bookKey, b.owner); err != nil {
-		for ip, o := range undo {
-			if o.Slug == "" {
-				delete(b.owner, ip)
-			} else {
-				b.owner[ip] = o
-			}
-		}
+		b.owner = before
 		return nil, err
 	}
 	return taken, nil
@@ -323,9 +481,16 @@ func (b *book) conflicts(ctx context.Context, slug string, ips []string) (map[st
 	return taken, nil
 }
 
-// check only compares; nothing is taken.
-func (b *book) check(ctx context.Context, slug string, ips ...string) (map[string]string, error) {
-	return b.claim(ctx, slug, nil, ips)
+// knows reports whether an address is a proven exit of this silo, so that it
+// cannot be a new home address.
+func (b *book) knows(ctx context.Context, slug, ip string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.load(ctx) != nil {
+		return false
+	}
+	o := b.owner[ip]
+	return o.Slug == slug && o.Compared && time.Since(o.At) < b.m.o.AddressMemory
 }
 
 // forget frees all addresses of a deleted silo.
@@ -369,21 +534,73 @@ func failures(cs []core.Check) string {
 	return strings.Join(out, " ")
 }
 
-// checkAddresses reads both addresses and the home address and judges them.
+// checkAddresses reads both addresses and judges them by the home address. c
+// names the site to ask: the one that the silo's gate lets through.
 // tries > 1 is only for silos whose torrents are stopped: an exit that just
-// came up may need a moment.
-func (m *Manager) checkAddresses(ctx context.Context, s *spec.Silo, pinned string, tries int) verdict {
+// came up may need a moment. stop is nil if torrents do not run. It is called as
+// soon as it is clear that they must stop, because the remaining questions can
+// take long. cut means that their address is a wrong one, so the VPN must be cut
+// as well.
+//
+// The home address is normally known already. If not, it is asked first, and
+// then a few seconds pass: the site that sees the home address and the site that
+// sees the exits should not be asked at the same moment. The two questions of a
+// silo are not asked at the same moment either.
+func (m *Manager) checkAddresses(ctx context.Context, c *helper.PublicConfig, s *spec.Silo, pinned string, tries int, stop func(cut bool, why string)) verdict {
 	var v verdict
 	var tErr, wErr, hErr error
+	// What made torrents stop early. The check fails then, whatever comes later.
+	var leak bool
+	var first string // the other silo that has the torrent address
+	bad := func(err error) {
+		if err != nil && stop != nil && ctx.Err() == nil {
+			stop(false, "an address could not be read")
+		}
+	}
 	for i := range tries {
 		if i > 0 && !sleep(ctx, m.o.VPNPoll) {
 			break
 		}
-		var wg sync.WaitGroup
-		wg.Go(func() { v.torrent, tErr = m.askTwice(ctx, s, m.torrentAddress) })
-		wg.Go(func() { v.web, wErr = m.askTwice(ctx, s, m.webAddress) })
-		wg.Go(func() { v.home, hErr = m.home.get(ctx, m.o.HomeFresh) })
-		wg.Wait()
+		m.alive(s.Slug) // a slow try is not a stuck one
+		v.home, hErr = m.home.get(ctx, m.o.HomeMaxAge)
+		bad(hErr)
+		m.home.gap(ctx)
+		v.torrent, tErr = m.askTwice(ctx, c, s, m.torrentAddress)
+		tRead := time.Now()
+		bad(tErr)
+		if tErr == nil && hErr == nil && stop != nil {
+			// Only a look. If it fails, the one below will tell.
+			o, _ := m.book.claim(ctx, s.Slug, "", nil, nil, []string{v.torrent})
+			if first = o[v.torrent]; first != "" {
+				stop(true, "torrents use the address of another silo")
+			}
+		}
+		if tErr == nil && hErr == nil {
+			v.home, hErr = m.surely(ctx, s, v.torrent, v.home, tRead)
+			bad(hErr)
+		}
+		leak = tErr == nil && hErr == nil && v.torrent == v.home
+		if leak && stop != nil {
+			stop(true, "torrents use the home address")
+		}
+		if stop != nil && (leak || first != "") && !s.WebDirect() {
+			// The website uses the same tunnel, which is cut now.
+			wErr, v.webBad = errors.New("the VPN was cut"), true
+			break
+		}
+		if tErr == nil && hErr == nil && !leak && first == "" {
+			sleep(ctx, random(m.o.AskGap))
+		}
+		m.home.gap(ctx)
+		v.web, wErr = m.askTwice(ctx, c, s, m.webAddress)
+		wRead := time.Now()
+		if tErr == nil && v.web == v.torrent {
+			wRead = tRead // compared already
+		}
+		if wErr == nil && hErr == nil {
+			v.home, hErr = m.surely(ctx, s, v.web, v.home, wRead)
+			bad(hErr)
+		}
 		if tErr == nil && wErr == nil && hErr == nil {
 			break
 		}
@@ -406,13 +623,13 @@ func (m *Manager) checkAddresses(ctx context.Context, s *spec.Silo, pinned strin
 	}
 
 	mayBeHome := s.Web.Kind == spec.WebHome
-	tFree, wFree := tOK && hErr == nil, wOK && hErr == nil // not home, so far as we know
+	tFree, wFree := tOK && hErr == nil && first == "", wOK && hErr == nil // not home, so far as we know
 	switch {
-	case hErr != nil:
-		add("not_home", false, "The home address is not known, so nothing can be compared with it.")
-	case tOK && v.torrent == v.home:
+	case leak || tOK && hErr == nil && v.torrent == v.home:
 		tFree, v.torrentBad = false, true
 		add("not_home", false, "Torrents would use your home address.")
+	case hErr != nil:
+		add("not_home", false, "The home address is not known, so nothing can be compared with it: "+helper.Redact(hErr.Error())+".")
 	case wOK && v.web == v.home && !mayBeHome:
 		add("not_home", false, "The website would see your home address.")
 	case !tOK || !wOK:
@@ -442,16 +659,26 @@ func (m *Manager) checkAddresses(ctx context.Context, s *spec.Silo, pinned strin
 	wFree = wFree && pinOK
 
 	// Only addresses that are fine so far are taken. A wrong one must not be
-	// reserved for this silo.
-	var ips []string
+	// reserved for this silo, except one that running torrents used: that cannot
+	// be undone.
+	var mine, used []string
 	if tFree {
-		ips = append(ips, v.torrent)
+		mine = append(mine, v.torrent)
+	} else if tOK && hErr != nil && stop != nil && !leak {
+		used = append(used, v.torrent)
 	}
 	if wFree {
-		ips = append(ips, v.web)
+		mine = append(mine, v.web)
+	}
+	home := ""
+	if hErr == nil {
+		home = v.home
 	}
 	// An address that failed for another reason is still compared.
-	others, err := m.book.claim(ctx, s.Slug, ips, []string{v.torrent, v.web})
+	others, err := m.book.claim(ctx, s.Slug, home, mine, used, []string{v.torrent, v.web})
+	if err == nil && first != "" {
+		others[v.torrent] = first
+	}
 	switch {
 	case err != nil:
 		wFree = false
@@ -474,6 +701,37 @@ func (m *Manager) checkAddresses(ctx context.Context, s *spec.Silo, pinned strin
 	}
 	v.webOK = wFree
 	return v
+}
+
+// surely returns the home address that an address of a silo must be compared
+// with. home will do for a known exit. A new address could be a new home address
+// that shines through, and what we know about home can be minutes old. So home
+// is looked up again, and if that fails the check fails.
+func (m *Manager) surely(ctx context.Context, s *spec.Silo, ip, home string, read time.Time) (string, error) {
+	if ip == home || m.book.knows(ctx, s.Slug, ip) {
+		return home, nil
+	}
+	if _, ok := m.home.after(read); !ok {
+		sleep(ctx, m.homeGap())
+	}
+	home, err := m.home.since(ctx, read)
+	if err != nil {
+		return "", fmt.Errorf("an address is new, so the home address had to be looked up again, and that failed (%w)", err)
+	}
+	return home, nil
+}
+
+// random is a length from 0 up to max.
+func random(max time.Duration) time.Duration {
+	if max <= 0 {
+		return 0
+	}
+	return rand.N(max)
+}
+
+// around is d, give or take a fifth.
+func around(d time.Duration) time.Duration {
+	return d*4/5 + random(d*2/5)
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {

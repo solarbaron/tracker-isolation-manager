@@ -58,8 +58,8 @@ func ForcedPrefs() map[string]any {
 		"bypass_local_auth": false, "bypass_auth_subnet_whitelist_enabled": false, "alternative_webui_enabled": false,
 		// Trackers: no look-alike names, no addresses inside this machine, real certificates.
 		"idn_support_enabled": false, "ssrf_mitigation": true, "validate_https_tracker_certificate": true, "ignore_ssl_errors": false,
-		// No name lookups for every peer.
-		"resolve_peer_host_names": false,
+		// No name lookups for every peer, and no download of a country list.
+		"resolve_peer_host_names": false, "resolve_peer_countries": false,
 	}
 }
 

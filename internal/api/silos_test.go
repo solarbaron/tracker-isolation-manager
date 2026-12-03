@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"tim/internal/arr"
 	"tim/internal/core"
 	"tim/internal/helper"
 	"tim/internal/spec"
@@ -155,6 +158,46 @@ func TestRulesBetweenSilos(t *testing.T) {
 	}
 }
 
+// A number of Prowlarr is never given to a second silo.
+func TestNumberOfAnotherSilo(t *testing.T) {
+	w := newWorld(t)
+	put := func(status int, slug string, body dict) {
+		t.Helper()
+		e := w.want(status, "PUT", "/api/silos/"+slug, body)
+		if status == 409 && e["error"] != `The silo "Silo alpha" already has number 1 in Prowlarr. Remove it there first.` {
+			t.Error(e)
+		}
+	}
+	in := input("alpha", "a.example.org")
+	in["indexers"] = []int{1, 2}
+	w.want(200, "POST", "/api/silos", in)
+	in = input("beta", "b.example.org")
+	in["indexers"] = []int{3, 1}
+	w.want(409, "POST", "/api/silos", in)
+	in["indexers"] = []int{3}
+	w.want(200, "POST", "/api/silos", in)
+	put(409, "beta", dict{"indexers": []int{3, 1}})
+	if x := w.get("beta"); !slices.Equal(x.Indexers, []int{3}) {
+		t.Error(x.Indexers)
+	}
+	// The way of TIM's own page: first away from one, then to the other.
+	put(200, "alpha", dict{"indexers": []int{2}})
+	put(200, "beta", dict{"indexers": []int{1, 3}})
+
+	// A database that has one number in two silos already. Other changes are possible,
+	// with and without the list, and so is every way to put it right.
+	x := w.get("alpha")
+	x.Indexers = []int{1, 2}
+	w.st.PutSilo(t.Context(), x)
+	put(200, "alpha", dict{"name": "Silo alpha"})
+	put(200, "beta", dict{"indexers": []int{3, 1}, "name": "B"})
+	put(200, "beta", dict{"indexers": []int{4, 3, 1}})
+	put(200, "beta", dict{"indexers": []int{3}})
+	put(409, "beta", dict{"indexers": []int{3, 1}})
+	put(200, "alpha", dict{"indexers": []int{}})
+	put(200, "beta", dict{"indexers": []int{3, 1, 2}})
+}
+
 func TestSavingOwnSiloAgainIsFine(t *testing.T) {
 	w := newWorld(t)
 	d := input("alpha", "a.example.org")
@@ -268,10 +311,22 @@ func TestNoAnswerShowsSecrets(t *testing.T) {
 	w.st.PutSetting(t.Context(), "general_proxy_pass", secret())
 	hash := strings.Repeat("a", 40)
 	w.tor.list = []core.Torrent{{Hash: hash, Name: "a name", Progress: 1}}
+	// Prowlarr, with a login that is not in use and a secret that is filled in.
+	w.d.ProwlarrURL, w.d.ProwlarrKey = "http://prowlarr:9696", func() (string, error) { return w.arr.set.Prowlarr.Key, nil }
+	w.st.PutSetting(t.Context(), loginKey, pageLogin{User: "tim", Pass: secret()})
+	w.arr.state = arr.SetupState{LoginSet: true}
+	w.arr.defs = []arr.Definition{{ID: "7", Name: "Seven"}}
+	w.arr.fields = []arr.Field{{Name: "key", Type: "text", Secret: true, Value: secret()}, {Name: "pass", Type: "password", Value: secret()}}
+	w.arr.trackers = []arr.Tracker{{ID: 7, Name: "Seven", Slug: "alpha"}}
+	x := w.get("alpha")
+	x.Indexers = []int{7}
+	w.st.PutSilo(t.Context(), x)
 
+	typed := secret() // what the person types in for a new tracker
 	actions := map[string][]string{
 		"/api/silos/{slug}/{action}":                 {"start", "stop", "check", "plugtest", "accept-address", "browser-start", "browser-stop", "nope"},
 		"/api/silos/{slug}/torrents/{hash}/{action}": {"pause", "resume", "recheck", "delete", "nope"},
+		"/api/silos/{slug}/trackers/{id}/{action}":   {"enable", "disable", "test", "nope"},
 	}
 	round := func(name string) {
 		for _, rt := range w.routes {
@@ -283,13 +338,16 @@ func TestNoAnswerShowsSecrets(t *testing.T) {
 				list = []string{""}
 			}
 			for _, a := range list {
-				p := strings.NewReplacer("{slug}", "alpha", "{hash}", hash, "{action}", a).Replace(rt.pattern)
+				p := strings.NewReplacer("{slug}", "alpha", "{hash}", hash, "{action}", a, "{id}", "7").Replace(rt.pattern)
 				if rt.pattern == "/api/silos/{slug}/logs" {
 					p += "?part=vpn"
 				}
 				body := any("{}")
 				if rt.method == "GET" {
 					body = nil
+				}
+				if rt.pattern == "/api/silos/{slug}/trackers" {
+					body = dict{"definition": "7", "name": "Eight", "url": "https://alpha.example.org/", "fields": dict{"pass": typed}}
 				}
 				rec := w.do(rt.method, p, body)
 				text := rec.Body.String()
@@ -307,14 +365,37 @@ func TestNoAnswerShowsSecrets(t *testing.T) {
 			}
 		}
 	}
+	round("blocked")
+	// Most calls about torrents and trackers need a running silo.
+	running := func() {
+		for _, slug := range []string{"alpha", "beta"} {
+			st := w.man.states[slug]
+			st.Phase = core.Running
+			w.man.states[slug] = st
+		}
+	}
+	running()
 	round("all well")
 	if len(planted) < 20 {
 		t.Fatalf("only %d secrets planted", len(planted))
 	}
-	x := w.get("alpha")
-	bad := errors.New("failed at " + x.Spec.Web.ProxyURL + " with " + x.Spec.GateKey + " key " + w.arr.set.Prowlarr.Key + " " + x.Spec.VPN["WIREGUARD_PRIVATE_KEY"])
+	x = w.get("alpha")
+	var login pageLogin
+	w.st.GetSetting(t.Context(), loginKey, &login)
+	why := "failed at " + x.Spec.Web.ProxyURL + " with " + x.Spec.GateKey + " key " + w.arr.set.Prowlarr.Key + " " + x.Spec.VPN["WIREGUARD_PRIVATE_KEY"] + " " + login.Pass + " " + typed
+	bad := errors.New(why)
 	w.man.err, w.tor.err, w.arr.err, w.x.err = bad, bad, bad, bad
+	running()
 	round("everything fails")
+	w.arr.err = &arr.UserError{Text: why}
+	round("everything fails in plain words")
+	w.arr.err, w.arr.syncErr, w.arr.enableErr = nil, bad, &arr.UserError{Text: why}
+	round("half of it fails")
+	w.arr.syncErr = nil
+	round("turning on fails")
+	if c := w.arr.log(); !strings.Contains(c, "enable alpha 7 true") || !strings.Contains(c, "test alpha 7") || !strings.Contains(c, "setup") || !strings.Contains(c, "add alpha") {
+		t.Errorf("not everything was tried: %s", c)
+	}
 	for _, e := range w.st.events {
 		if strings.Contains(e.Text, mark) {
 			t.Errorf("an event shows a secret: %s", e.Text)
@@ -538,4 +619,99 @@ func TestMissingParts(t *testing.T) {
 		w.want(http.StatusServiceUnavailable, c[0], c[1], nil)
 	}
 	w.want(200, "GET", "/api/cross", nil)
+}
+
+func TestLimits(t *testing.T) {
+	w := newWorld(t)
+	d := input("alpha", "a.example.org")
+	d["limits"] = dict{"down_kib": 1000, "up_kib": 200}
+	out := w.want(200, "POST", "/api/silos", d)
+	if l := out["silo"].(dict)["limits"].(dict); l["down_kib"] != 1000.0 || l["up_kib"] != 200.0 {
+		t.Error(out)
+	}
+	is := func(down, up int64, applied bool) {
+		t.Helper()
+		if l := w.get("alpha").Limits; l != (core.Limits{Down: down, Up: up}) {
+			t.Errorf("%+v", l)
+		}
+		if w.man.called("apply alpha") != applied {
+			t.Errorf("stopped or checked again: %v", !applied)
+		}
+		w.man.calls = nil
+	}
+	is(1000, 200, false)
+	put := func(status int, body dict) map[string]any { return w.want(status, "PUT", "/api/silos/alpha", body) }
+
+	// Only the limits: nothing is stopped or checked again.
+	put(200, dict{"limits": dict{"down_kib": 5000, "up_kib": 0}})
+	is(5000, 0, false)
+	put(200, dict{"limits": dict{"up_kib": 7}}) // half of it: the rest stays
+	is(5000, 7, false)
+	put(200, dict{"limits": dict{"up_kib": 7}}) // saved again
+	is(5000, 7, false)
+	d["limits"] = dict{"down_kib": 1, "up_kib": 2} // the page may send the whole silo
+	put(200, d)
+	is(1, 2, false)
+	// The answer of one call, sent back with other limits.
+	got := w.want(200, "GET", "/api/silos/alpha", nil)["silo"].(dict)
+	got["limits"] = dict{"down_kib": 3, "up_kib": 4}
+	put(200, got)
+	is(3, 4, false)
+
+	// Left out: they stay, and other changes are applied.
+	put(200, dict{"name": "New"})
+	is(3, 4, true)
+	put(200, dict{"limits": dict{"down_kib": 9}, "domains": []string{"b.example.org"}})
+	is(9, 4, true)
+	put(200, dict{"limits": dict{"down_kib": 10}, "lang": "de_DE.UTF-8"})
+	is(10, 4, true)
+
+	for _, bad := range []any{-1, core.MaxLimit + 1, 1.5, "fast", 1e30} {
+		put(400, dict{"limits": dict{"down_kib": bad}})
+		put(400, dict{"limits": dict{"up_kib": bad}})
+		e := input("beta", "c.example.org")
+		e["limits"] = dict{"up_kib": bad}
+		w.want(400, "POST", "/api/silos", e)
+	}
+	put(200, dict{"limits": dict{"down_kib": core.MaxLimit, "up_kib": core.MaxLimit}})
+	is(core.MaxLimit, core.MaxLimit, false)
+	put(200, dict{"limits": dict{"down_kib": 0, "up_kib": 0}})
+	is(0, 0, false)
+}
+
+// A silo from an older database has no limits at all.
+func TestOldSiloHasNoLimits(t *testing.T) {
+	w := newWorld(t)
+	w.want(200, "POST", "/api/silos", input("alpha", "a.example.org"))
+	if l := w.want(200, "GET", "/api/silos/alpha", nil)["silo"].(dict)["limits"].(dict); l["down_kib"] != 0.0 || l["up_kib"] != 0.0 {
+		t.Error(l)
+	}
+}
+
+// What a person did not send stays as it is now, also if it changed while the
+// request was on its way.
+func TestSaveDoesNotLoseANewTracker(t *testing.T) {
+	w := newWorld(t)
+	w.want(200, "POST", "/api/silos", input("alpha", "a.example.org"))
+	r, send := io.Pipe()
+	done := make(chan int)
+	go func() {
+		req := w.req("PUT", "/api/silos/alpha", nil)
+		req.Body = r
+		rec := httptest.NewRecorder()
+		w.ServeHTTP(rec, req)
+		done <- rec.Code
+	}()
+	io.WriteString(send, `{"name":`) // the request has begun
+	if err := w.giveIndexer(t.Context(), "alpha", 71); err != nil {
+		t.Fatal(err)
+	}
+	io.WriteString(send, `"Other"}`)
+	send.Close()
+	if code := <-done; code != 200 {
+		t.Fatal(code)
+	}
+	if x := w.get("alpha"); x.Name != "Other" || !slices.Equal(x.Indexers, []int{71}) {
+		t.Errorf("%+v", x)
+	}
 }

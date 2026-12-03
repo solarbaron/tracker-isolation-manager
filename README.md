@@ -10,7 +10,10 @@ Each silo has its own:
 - web browser, with its own cookies
 - download folder and passwords
 
-Sonarr, Radarr, Lidarr, Prowlarr and cross-seed work with all silos.
+- speed limits, if you want them
+
+Sonarr, Radarr, Lidarr, Prowlarr and cross-seed work with all silos. TIM brings its own
+Prowlarr and sets it up by itself.
 
 ## The main rule
 
@@ -56,10 +59,10 @@ This is the short version. [docs/INSTALL.md](docs/INSTALL.md) explains every ste
 | Screen | What you do there |
 |---|---|
 | Silos | See every silo: running or stopped, and why. **STOP EVERYTHING** is here too |
-| New silo | Tracker, rules, website address, torrent address, tests |
-| One silo | Torrents, browser, tests, rules, logs |
+| New silo | Tracker, rules, website address, torrent address, tests. Then add the tracker to Prowlarr |
+| One silo | Torrents, browser, tracker, speed limits, tests, rules, logs |
 | Cross-seed | Find the same files on your other trackers |
-| Connections | Link Prowlarr, Sonarr, Radarr and Lidarr, and check them |
+| Connections | Prowlarr's state, link Sonarr, Radarr and Lidarr, see all trackers, check them |
 | Events | What happened, and every alarm |
 | Settings | Password, 2FA, how often to check |
 
@@ -72,6 +75,7 @@ This is the short version. [docs/INSTALL.md](docs/INSTALL.md) explains every ste
   use home for its *website* only.)
 - **Gate:** a silo's website traffic can only leave through its gate.
 - **Prowlarr has no internet.** It can only leave through a silo, to that silo's tracker.
+  A new tracker is first made *off*, and goes on only when all its settings are safe.
 - **Pull-the-plug test:** turns the VPN off on purpose and proves nothing gets out.
 - **Small helper:** only one tiny program may use Docker. It has no network and knows
   a short, fixed list of actions. The web page has no Docker access.
@@ -90,5 +94,26 @@ This is the short version. [docs/INSTALL.md](docs/INSTALL.md) explains every ste
 | **Your VPN or proxy company sees all silos that use it** | **No** |
 | Browser fingerprint | Partly. It is still the same computer |
 | Cross-seeding the same files at the same time | Partly. There are delays |
+| Searching all trackers for the same thing | Partly. Each search waits 0 to 6 seconds |
 
 A VPN address is shared with strangers. One of them may use the same tracker.
+
+**Other companies see a small part too.** TIM tells none of them a name, an account or
+what you download.
+
+| Who | What it sees |
+|---|---|
+| `api.ipify.org` | The exit addresses of **all** silos. Your home address only if one silo's website uses it |
+| `checkip.amazonaws.com` | Your home address. Never a silo's |
+| The DNS company (Cloudflare) | The site names each silo looks up, from that silo's VPN address |
+| GitHub and Docker Hub | Your home address, when TIM and the other programs are downloaded |
+| Prowlarr's makers | Your home address, when Prowlarr gets its tracker list. Not which trackers you use |
+| Your internet provider | Your VPN servers, and the names of the sites above. No tracker names |
+
+The first two can be changed in `.env`: `TIM_ECHO_HOST` (asked by the silos) and
+`TIM_HOME_ECHO_HOST` (asked for your home address).
+
+- They must be two **different** sites. If they are the same, all silos are blocked.
+- Write only the name, like `api.ipify.org`. No `https://`.
+- Stop all silos before you change `TIM_ECHO_HOST`. Silos that still run restart by
+  themselves.
